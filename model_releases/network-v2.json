@@ -1,0 +1,12 @@
+{
+  "tag": "network-v2",
+  "network_date": "2026-09-04",
+  "training_commit": "48a51fa906d1314d46e38ada9e21f4a2ecf7ba4f",
+  "gold_tasks": 4224,
+  "gold_sha256": "a4ae63517a74f694b22d121095fd201020a3e2013c97b6942563b9ba22d5a133",
+  "article_map_sha256": "2d5c59a22545769e13216a275368c88643578259f1c2fd044e7e0db335ce9dd6",
+  "split_sha256": "1e98ca72ae92bba01fd3b9f775dc94dbb40a523ad2d692d92e82b4e04c28311e",
+  "base_model": "michiyasunaga/BioLinkBERT-large",
+  "base_revision": "1eb6d81c5fc1c42d3a43c71956b0e526558ae053",
+  "compact_network_sha256": "65882b5f7af00141ac6000dbd7cb1ea2e450302de2af9f6421cb976b104d1d24"
+}

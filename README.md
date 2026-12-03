@@ -2,17 +2,22 @@
 
 [![DOI](https://zenodo.org/badge/736778244.svg)](https://doi.org/10.5281/zenodo.17473326)
 
-This repository contains the code to reproduce the analyses from the paper: [Integrating natural language processing and genome analysis enables accurate bacterial phenotype prediction](https://doi.org/10.1101/2024.12.07.627346).
+This repository maintains the pipeline from [Integrating natural language processing and genome analysis enables accurate bacterial phenotype prediction](https://doi.org/10.1093/nargab/lqaf174). For the original manuscript code, use [v0.1.0](https://github.com/danielzmbp/NLP4Pheno/releases/tag/v0.1.0).
 
 The pipeline integrates Named Entity Recognition (NER), Relation Extraction (RE), and XGBoost-based phenotype prediction using Snakemake workflows. 
 
 Explore the versioned literature-derived networks in the [interactive NLP4Pheno network explorer](https://danielzmbp.github.io/nlp4pheno-network/).
 
+**Network v2 · September 4, 2026.** [Release files](https://github.com/danielzmbp/NLP4Pheno/releases/tag/network-v2) · [Model provenance and availability](model_releases/README.md).
+The compact evidence table contains 534,143 rows across 20,728 strains.
+The [v1 explorer](https://danielzmbp.github.io/nlp4pheno-network/?version=v1)
+and [2025 dataset archive](https://zenodo.org/records/17474463) remain available.
+
 ## Requirements
 
 ### System Requirements
-- Python ≥3.8
-- [Snakemake](https://snakemake.readthedocs.io/) ≥6.0
+- Python 3.11 (tested environment)
+- [Snakemake](https://snakemake.readthedocs.io/) 9.x
 - [Mamba](https://mamba.readthedocs.io/) or Conda ≥4.9
 - CUDA-capable GPU (recommended for training)
 - At least ~50GB free disk space for the PMC build; model inference and genome
@@ -33,9 +38,9 @@ Before running any pipeline, adjust `config.yaml` to match your setup.
 
 | Parameter | Description | Default/Example |
 |-----------|-------------|----------------|
-| `dataset` | Corpus identifier (determines output directories) | `1108` |
+| `dataset` | Corpus identifier (determines output directories) | `2509` |
 | `cuda_devices` | GPU devices for training | `[0]` |
-| `input_file` | Path to manually annotated training data | `label/project-10-reviewed-2026-07-23.json` |
+| `input_file` | Path to reviewed training data | `label/project-10-reviewed-2026-09-02-network-disagreement-pass.json` |
 | `ner_epochs` | Training epochs for NER models | `15` |
 | `rel_epochs` | Training epochs for RE models | `25` |
 | `ner_test` | Test split ratio for NER | `0.2` |
@@ -46,7 +51,7 @@ Before running any pipeline, adjust `config.yaml` to match your setup.
 | `core_min_entity_score` | NER threshold for single-article core evidence | `0.90` |
 | `core_min_strain_score` | Strain-match threshold for single-article core evidence | `0.95` |
 | `model` | Model size (base/large) | `"large"` |
-| `seed` | Random seed for reproducibility | `97` |
+| `seed` | Random seed for reproducibility | `2509` |
 | `output_path` | Base output directory | `/pfs/work9/workspace/scratch/tu_kmpaj01-link` |
 | `pmc_parquet_file` | PMC corpus data file | `snakemake_PMC/output/data/pmc_filtered.parquet` |
 | `straininfo_designations_file` | Cleaned compact + detailed StrainInfo alias union | `resources/straininfo/designations_union.parquet` |
@@ -147,14 +152,11 @@ See `hpc/README.md` for resumable stage selection, cache paths, and monitoring.
 ## Data Preparation
 
 ### Annotation Data
-The current manually reviewed dataset is provided in
-`label/project-10-reviewed-2026-08-27-targeted-pass.json` (Label Studio JSON
-format). It contains 4,184 tasks, including the audited 68-task weak-relation
-review batch, a reproducible correction pass over eight historical tasks, and
-55 newly reviewed full-PMC examples targeting relation regressions. The
-latest export, second-pass decisions, append report, and audits are retained
-under `label/review_queue/targeted_regressions_20260817/`; the earlier taxonomy
-correction artifacts remain under `label/review_queue/relation_taxonomy_20260815/`.
+The configured September 2, 2026 [Label Studio gold set](label/project-10-reviewed-2026-09-02-network-disagreement-pass.json)
+contains 4,224 reviewed tasks, 18,045 entity spans and 7,514 relations. It adds
+40 reviewed network disagreements to the August 27 set of 4,184 tasks. The
+[review history and audit](label/review_queue/network_disagreements_20260901/README.md)
+describe which suggestions were changed before integration.
 The 2025 export and intermediate 2026 review batches are retained unchanged as
 auditable sources.
 When a task has multiple active annotations, preprocessing selects a marked
@@ -171,10 +173,10 @@ Audit the raw exports and their agreement with `config.yaml` before training:
 ```bash
 python scripts/audit_annotations.py \
   label/project-10-at-2025-08-21-21-08-cb43bf25.json \
-  label/project-10-reviewed-2026-08-15-taxonomy-pass.json \
+  label/project-10-reviewed-2026-09-02-network-disagreement-pass.json \
   --config config.yaml \
-  --json-output label/review_queue/relation_taxonomy_20260815/audit-after-corrections.json \
-  --markdown-output label/review_queue/relation_taxonomy_20260815/audit-after-corrections.md
+  --json-output label/annotation_audit_local.json \
+  --markdown-output label/annotation_audit_local.md
 ```
 
 **Format Requirements:**
@@ -185,21 +187,23 @@ python scripts/audit_annotations.py \
 - Keep a PMCID or another document identifier in future exports so evaluation
   can be split by source article, not only by annotation task
 
-The historical export has no document identifier. After building the PMC
-corpus, recover only verifiable literal matches and retain ambiguous sources:
+The release includes the exact September article map, so preparing the two
+training datasets does not require downloading PMC. To regenerate that map
+from the original July 20, 2026 PMC snapshot:
 
 ```bash
 python scripts/link_annotations_to_pmc.py \
-  label/project-10-reviewed-2026-08-15-taxonomy-pass.json \
+  label/project-10-reviewed-2026-09-02-network-disagreement-pass.json \
   snakemake_PMC/output/data/pmc_filtered.parquet \
-  --matches-output label/annotation_pmc_matches.parquet \
-  --summary-output label/annotation_pmc_summary.json
+  --matches-output label/annotation_pmc_matches_2026-09-02.parquet \
+  --summary-output label/annotation_pmc_matches_2026-09-02.summary.json
 ```
 
-Only tasks with status `unique_pmcid` are safe to use for a source-article
-grouped split. The script deliberately reports rather than guesses ambiguous
-and unmatched tasks. Set `annotation_pmc_matches_file` in `config.yaml` to the
-generated Parquet before rebuilding the NER and relation splits.
+The map contains 39,954 literal matches. Of the 4,224 tasks, 1,868 match one
+article, 17 match multiple articles, and 2,339 have no literal match. The
+splitter also uses explicit provenance in reviewed tasks. It does not assign
+an ambiguous match to an arbitrary paper. When building a *new* release, give
+its map a new filename and update `annotation_pmc_matches_file` in `config.yaml`.
 
 ### Corpus Files
 Corpus files are automatically generated from the PMC parquet data during the NER prediction step. The `ner_pred.smk` pipeline will:
@@ -542,13 +546,13 @@ PMC Corpus Creation
 If you use this pipeline, please cite:
 
 ```bibtex
-@article{nlp4pheno2024,
+@article{nlp4pheno2025,
   title={Integrating natural language processing and genome analysis enables accurate bacterial phenotype prediction},
-  author={[Authors]},
-  journal={bioRxiv},
-  year={2024},
-  doi={10.1101/2024.12.07.627346},
-  url={https://doi.org/10.1101/2024.12.07.627346}
+  author={Gómez-Pérez, Daniel and Keller, Alexander},
+  journal={NAR Genomics and Bioinformatics},
+  year={2025},
+  doi={10.1093/nargab/lqaf174},
+  url={https://doi.org/10.1093/nargab/lqaf174}
 }
 ```
 
