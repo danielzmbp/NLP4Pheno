@@ -1,18 +1,16 @@
-# NLP4Pheno: Bacterial Phenotype Prediction Pipeline
+# NLP4Pheno: bacterial traits from the literature
 
 [![DOI](https://zenodo.org/badge/736778244.svg)](https://doi.org/10.5281/zenodo.17473326)
 
-This repository maintains the pipeline from [Integrating natural language processing and genome analysis enables accurate bacterial phenotype prediction](https://doi.org/10.1093/nargab/lqaf174). For the original manuscript code, use [v0.1.0](https://github.com/danielzmbp/NLP4Pheno/releases/tag/v0.1.0).
+NLP4Pheno connects bacterial strains to traits reported in open-access articles in PubMed Central. Each connection points back to the paper it came from, so you can read the evidence in context. The project also uses genome annotations to predict bacterial phenotypes, as described in the [NLP4Pheno paper](https://doi.org/10.1093/nargab/lqaf174).
 
-The pipeline integrates Named Entity Recognition (NER), Relation Extraction (RE), and XGBoost-based phenotype prediction using Snakemake workflows. 
+**Network v2 · September 4, 2026** covers 20,728 strains and contains 534,143 evidence records.
 
-Explore the versioned literature-derived networks in the [interactive NLP4Pheno network explorer](https://danielzmbp.github.io/nlp4pheno-network/).
+- [Explore the network](https://danielzmbp.github.io/nlp4pheno-network/): search by strain or phenotype, select a connection, and open the supporting articles.
+- [Download the evidence table (TSV)](https://github.com/danielzmbp/NLP4Pheno/releases/download/network-v2/network_species_qc_pmc.tsv) to analyze the network yourself. Each row identifies a relationship and its location in a source article.
+- [Use the eight entity recognition models on Hugging Face](https://huggingface.co/shishiox/NLP4Pheno/tree/network-v2-ner) to find mentions of strains, phenotypes, growth media, and other entities in your own text. The [model guide](model_releases/README.md) shows how to load one.
 
-**Network v2 · September 4, 2026.** [Release files](https://github.com/danielzmbp/NLP4Pheno/releases/tag/network-v2) · [Download the eight v2 NER models on Hugging Face](https://huggingface.co/shishiox/NLP4Pheno/tree/network-v2-ner) · [Model provenance](model_releases/README.md).
-The model download recognizes entity mentions; it does not include the relation classifiers.
-The compact evidence table contains 534,143 rows across 20,728 strains.
-The [v1 explorer](https://danielzmbp.github.io/nlp4pheno-network/?version=v1)
-and [2025 dataset archive](https://zenodo.org/records/17474463) remain available.
+To reproduce an analysis, start with the [v2 release notes](https://github.com/danielzmbp/NLP4Pheno/releases/tag/network-v2) or, for the 2025 paper, the [v1 dataset](https://zenodo.org/records/17474463) and [manuscript code](https://github.com/danielzmbp/NLP4Pheno/releases/tag/v0.1.0).
 
 ## Requirements
 
