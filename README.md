@@ -31,7 +31,9 @@ To reproduce an analysis, start with the [v2 release notes](https://github.com/d
 
 ## Configuration
 
-Before running any pipeline, adjust `config.yaml` to match your setup.
+Before running the workflows, edit [config.yaml](config.yaml). Set `output_path`
+to a writable directory on your machine and, for corpus prediction, point
+`pmc_parquet_file` to your PMC corpus.
 
 ## Configuration Parameters
 
@@ -51,7 +53,7 @@ Before running any pipeline, adjust `config.yaml` to match your setup.
 | `core_min_strain_score` | Strain-match threshold for single-article core evidence | `0.95` |
 | `model` | Model size (base/large) | `"large"` |
 | `seed` | Random seed for reproducibility | `2509` |
-| `output_path` | Base output directory | `/pfs/work9/workspace/scratch/tu_kmpaj01-link` |
+| `output_path` | Base output directory (set this for your system) | e.g. `/path/to/results` |
 | `pmc_parquet_file` | PMC corpus data file | `snakemake_PMC/output/data/pmc_filtered.parquet` |
 | `straininfo_designations_file` | Cleaned compact + detailed StrainInfo alias union | `resources/straininfo/designations_union.parquet` |
 
@@ -105,48 +107,29 @@ conda env list
 # Test configuration parsing
 snakemake -n -s ner.smk
 ```
+
 ## Create PubMed Corpus (PMC)
 
-- The PMC builder uses the current ESearch and versioned PMC Open Data on AWS
-  services. Configure the release snapshot in `snakemake_PMC/config.yaml`, set a
-  contact email for NCBI, and validate the workflow with its offline fixture:
+To try the corpus builder locally, run the bundled offline example from the
+repository root:
 
 ```bash
-export NCBI_EMAIL='name@example.org'
 python -m unittest discover -s snakemake_PMC/tests -p 'test_*.py'
 snakemake -s snakemake_PMC/Snakefile \
   --configfile snakemake_PMC/tests/config.fixture.yaml --cores 2
 ```
 
-- Build the complete snapshot on SLURM:
-
-```bash
-snakemake -s snakemake_PMC/Snakefile \
-  --use-conda --executor slurm --jobs 40 --rerun-incomplete
-```
-
-The final `snakemake_PMC/output/data/pmc_filtered.parquet` already has the
-`pmcid`, `paragraph`, `sentence_range`, and `text` provenance required by the
-inference workflow. See `snakemake_PMC/README.md` for schemas and release
-artifacts.
+For a real corpus, follow the [PMC snapshot guide](snakemake_PMC/README.md#build-a-real-snapshot).
+The production workflow writes `snakemake_PMC/output/data/pmc_filtered.parquet`
+with the article identifiers, text, and sentence locations used for prediction.
 
 ## Model Training
 
-### NBI Slurm cluster
-
-For the NBI cluster, where compute and A100 nodes have no internet access, use
-the staged launcher in `hpc/`. It prepares the shared environment, pretrained
-model, metric modules, and StrainInfo snapshot on `nbi-download`, then runs NER
-training, relation training, and full-corpus inference through Snakemake on
-`nbi-medium` and `ei-gpu`:
-
-```bash
-export NLP4PHENO_CORPUS=/shared/path/pmc_filtered.parquet
-export NLP4PHENO_OUTPUT_PATH=/shared/path/nlp4pheno-results
-bash hpc/submit_model_pipeline.sh
-```
-
-See `hpc/README.md` for resumable stage selection, cache paths, and monitoring.
+Start with the [reviewed annotations](#annotation-data). The
+[entity recognition](#named-entity-recognition-ner) and
+[relation extraction](#relation-extraction-re) sections give the Snakemake
+commands for preparing the datasets on CPU and training on GPU.
+For the cluster setup used in this project, see the [NBI Slurm guide](hpc/README.md).
 
 ## Data Preparation
 

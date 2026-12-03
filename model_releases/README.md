@@ -23,9 +23,9 @@ The September 2026 release uses training and evaluation splits drawn from 4,224 
    training code, upstream checkpoint revision, gold export, article map and
    frozen split hashes. A corpus-only update can reference a prior model
    revision without repackaging or retraining.
-2. Stage from the immutable training run, not its prediction folder. Allow
-   at least 35 GB free for another package of this size. On NBI run this in
-   a CPU **batch job**, with the Python 3.11 training environment activated:
+2. Stage from the saved training run, not its prediction folder. For a package
+   the size of v2, allow at least 35 GB of free disk space. Run the following
+   on a CPU machine with the Python 3.11 training environment activated:
 
    ```sh
    HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python scripts/package_model_release.py \
