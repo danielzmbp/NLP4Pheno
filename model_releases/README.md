@@ -1,19 +1,19 @@
 # NLP4Pheno entity recognition models
 
-The [eight v2 models on Hugging Face](https://huggingface.co/shishiox/NLP4Pheno/tree/network-v2-ner) mark words and phrases in scientific text. Each model recognizes one kind of entity: strain, species, phenotype, growth medium, isolation source, organism, compound, or disease.
+The [eight v2 models on Hugging Face](https://huggingface.co/danielzmbp/NLP4Pheno/tree/network-v2-ner) mark words and phrases in scientific text. Each model recognizes one kind of entity: strain, species, phenotype, growth medium, isolation source, organism, compound, or disease.
 
 For example, the growth-medium model marks **agar** in “The sample was grown on agar.” Load that recognizer in Transformers with:
 
 ```python
 from transformers import AutoModelForTokenClassification, AutoTokenizer
 
-repo = "shishiox/NLP4Pheno"
+repo = "danielzmbp/NLP4Pheno"
 options = {"revision": "network-v2-ner", "subfolder": "ner/medium"}
 tokenizer = AutoTokenizer.from_pretrained(repo, **options)
 model = AutoModelForTokenClassification.from_pretrained(repo, **options)
 ```
 
-Choose a different subfolder from the [model manifest](https://huggingface.co/shishiox/NLP4Pheno/blob/network-v2-ner/manifest.json) to recognize another entity type. The [evaluation table](https://huggingface.co/shishiox/NLP4Pheno/blob/network-v2-ner/metrics/aggregated_eval.tsv) gives precision, recall, and F1 for each model.
+Choose a different subfolder from the [model manifest](https://huggingface.co/danielzmbp/NLP4Pheno/blob/network-v2-ner/manifest.json) to recognize another entity type. The [evaluation table](https://huggingface.co/danielzmbp/NLP4Pheno/blob/network-v2-ner/metrics/aggregated_eval.tsv) gives precision, recall, and F1 for each model.
 
 The September 2026 release uses training and evaluation splits drawn from 4,224 reviewed annotation tasks. For reproducibility, see the [training specification](network-v2.json) and the [exact Hugging Face revision](network-v2-ner-hub.json). The [2025 manuscript archive](https://zenodo.org/records/17474463) contains the predictions used in the original paper.
 

@@ -8,7 +8,7 @@ NLP4Pheno connects bacterial strains to traits reported in open-access articles 
 
 - [Explore the network](https://danielzmbp.github.io/nlp4pheno-network/): search by strain or phenotype, select a connection, and open the supporting articles.
 - [Download the evidence table (TSV)](https://github.com/danielzmbp/NLP4Pheno/releases/download/network-v2/network_species_qc_pmc.tsv) to analyze the network yourself. Each row identifies a relationship and its location in a source article.
-- [Use the eight entity recognition models on Hugging Face](https://huggingface.co/shishiox/NLP4Pheno/tree/network-v2-ner) to find mentions of strains, phenotypes, growth media, and other entities in your own text. The [model guide](model_releases/README.md) shows how to load one.
+- [Use the eight entity recognition models on Hugging Face](https://huggingface.co/danielzmbp/NLP4Pheno/tree/network-v2-ner) to find mentions of strains, phenotypes, growth media, and other entities in your own text. The [model guide](model_releases/README.md) shows how to load one.
 
 To reproduce an analysis, start with the [v2 release notes](https://github.com/danielzmbp/NLP4Pheno/releases/tag/network-v2) or, for the 2025 paper, the [v1 dataset](https://zenodo.org/records/17474463) and [manuscript code](https://github.com/danielzmbp/NLP4Pheno/releases/tag/v0.1.0).
 
