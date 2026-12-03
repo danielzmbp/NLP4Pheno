@@ -1,0 +1,11 @@
+{
+  "repo": "shishiox/NLP4Pheno",
+  "revision": "83d2410105bcb5bfa889676b5abf22ebcc89a969",
+  "tag": "network-v2-ner",
+  "weights": 8,
+  "files": 52,
+  "weight_bytes": 10638112544,
+  "manifest_sha256": "fc558eabeaf77b44cfcf9cc46566c6f320480f637f812f27361136fcc5c21f95",
+  "verified_anonymously": true,
+  "immutable_url": "https://huggingface.co/shishiox/NLP4Pheno/tree/83d2410105bcb5bfa889676b5abf22ebcc89a969"
+}
