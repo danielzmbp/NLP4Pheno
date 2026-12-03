@@ -1,18 +1,21 @@
-# Fine-tuned NLP4Pheno models
+# NLP4Pheno entity recognition models
 
-| Network | Training snapshot | Model availability |
-| --- | --- | --- |
-| [v2 · 2026-09-04](https://danielzmbp.github.io/nlp4pheno-network/?version=v2) | [48a51fa](https://github.com/danielzmbp/NLP4Pheno/tree/48a51fa906d1314d46e38ada9e21f4a2ecf7ba4f), 4,224 reviewed tasks | [Download the eight NER models](https://huggingface.co/shishiox/NLP4Pheno/tree/network-v2-ner). The 16 relation classifiers used for the network are not included. [Verified Hub revision](network-v2-ner-hub.json) · [Training specification](network-v2.json) |
-| [v1 · 2025-10-29](https://danielzmbp.github.io/nlp4pheno-network/?version=v1) | [Manuscript code](https://github.com/danielzmbp/NLP4Pheno/releases/tag/v0.1.0) | The [dataset archive](https://zenodo.org/records/17474463) provides predictions, not the original fine-tuned weights. |
+The [eight v2 models on Hugging Face](https://huggingface.co/shishiox/NLP4Pheno/tree/network-v2-ner) mark words and phrases in scientific text. Each model recognizes one kind of entity: strain, species, phenotype, growth medium, isolation source, organism, compound, or disease.
 
-## Using the v2 NER release
+For example, the growth-medium model marks **agar** in “The sample was grown on agar.” Load that recognizer in Transformers with:
 
-Choose one entity subfolder from the [NER manifest](https://huggingface.co/shishiox/NLP4Pheno/blob/network-v2-ner/manifest.json).
-The model card includes a loading example; each subfolder contains its own
-weights, config and tokenizer. Pin `revision="network-v2-ner"` or use the
-exact commit from the [publication receipt](network-v2-ner-hub.json).
-The [held-out scores](https://huggingface.co/shishiox/NLP4Pheno/blob/network-v2-ner/metrics/aggregated_eval.tsv) are reported per recognizer.
-This is a mention-extraction release, not a standalone reproduction of the network.
+```python
+from transformers import AutoModelForTokenClassification, AutoTokenizer
+
+repo = "shishiox/NLP4Pheno"
+options = {"revision": "network-v2-ner", "subfolder": "ner/medium"}
+tokenizer = AutoTokenizer.from_pretrained(repo, **options)
+model = AutoModelForTokenClassification.from_pretrained(repo, **options)
+```
+
+Choose a different subfolder from the [model manifest](https://huggingface.co/shishiox/NLP4Pheno/blob/network-v2-ner/manifest.json) to recognize another entity type. The [evaluation table](https://huggingface.co/shishiox/NLP4Pheno/blob/network-v2-ner/metrics/aggregated_eval.tsv) gives precision, recall, and F1 for each model.
+
+The September 2026 release uses training and evaluation splits drawn from 4,224 reviewed annotation tasks. For reproducibility, see the [training specification](network-v2.json) and the [exact Hugging Face revision](network-v2-ner-hub.json). The [2025 manuscript archive](https://zenodo.org/records/17474463) contains the predictions used in the original paper.
 
 ## Preparing another version
 
@@ -34,8 +37,7 @@ This is a mention-extraction release, not a standalone reproduction of the netwo
    The package contains only inference files, aggregate metrics, the model
    card, upstream license and a SHA-256 manifest. A failed check leaves a
    separate `.partial` directory, never a completed package.
-3. The internal training package and the public NER package have different
-   scopes. For another NER release, select only the approved entity folders,
+3. For a new entity recognition release, package the selected entity folders,
    their metrics, license, model card and matching manifest. Verify their
    digests against the training package before upload. Assign a new tag and
    verify the exact file list and digests without credentials. Never reuse
