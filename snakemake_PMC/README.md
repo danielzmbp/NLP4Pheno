@@ -144,14 +144,16 @@ Dry-run the production graph:
 snakemake -s snakemake_PMC/Snakefile --use-conda --cores 1 --dry-run
 ```
 
-Run locally only for a small query:
+For a small local build, first narrow the query or date range in
+`snakemake_PMC/config.yaml`, then run:
 
 ```bash
 snakemake -s snakemake_PMC/Snakefile --use-conda --cores 8
 ```
 
-For the full corpus, use the bwUni SLURM executor and limit concurrent jobs to a
-responsible value for both the cluster and the public S3 service:
+For a full build on Slurm, set `resources.cpu_partition` in
+`snakemake_PMC/config.yaml` to a partition at your site with internet access.
+Adjust `--jobs` to respect both your allocation and the public S3 service:
 
 ```bash
 snakemake \
