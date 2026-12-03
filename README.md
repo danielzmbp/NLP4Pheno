@@ -8,7 +8,8 @@ The pipeline integrates Named Entity Recognition (NER), Relation Extraction (RE)
 
 Explore the versioned literature-derived networks in the [interactive NLP4Pheno network explorer](https://danielzmbp.github.io/nlp4pheno-network/).
 
-**Network v2 · September 4, 2026.** [Release files](https://github.com/danielzmbp/NLP4Pheno/releases/tag/network-v2) · [Model provenance and availability](model_releases/README.md).
+**Network v2 · September 4, 2026.** [Release files](https://github.com/danielzmbp/NLP4Pheno/releases/tag/network-v2) · [Download the eight v2 NER models on Hugging Face](https://huggingface.co/shishiox/NLP4Pheno/tree/network-v2-ner) · [Model provenance](model_releases/README.md).
+The model download recognizes entity mentions; it does not include the relation classifiers.
 The compact evidence table contains 534,143 rows across 20,728 strains.
 The [v1 explorer](https://danielzmbp.github.io/nlp4pheno-network/?version=v1)
 and [2025 dataset archive](https://zenodo.org/records/17474463) remain available.
