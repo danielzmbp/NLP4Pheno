@@ -1,26 +1,121 @@
-import pandas as pd
 import itertools
-from rapidfuzz import process
-from rapidfuzz import fuzz
-from scipy import sparse
-from tqdm.auto import tqdm
-import dask.array as da
-from scipy.sparse import csr_matrix
-import numpy as np
+import polars as pl
+import sys
+import os
+
+sys.path.append("scripts")
+from relation_prediction_utils import add_formatted_text
+
 
 configfile: "config.yaml"
 
-cutoff = config["cutoff_prediction"]
-output_path = config["output_path"] # /home/tu/tu_tu/tu_bbpgo01/link
 
-preds = f"{output_path}/preds" + config["dataset"]
+HF_HOME = config.get("hf_home")
+if HF_HOME:
+    os.environ.update(
+        {
+            "HF_HOME": HF_HOME,
+            "HF_DATASETS_CACHE": f"{HF_HOME}/datasets",
+            "HF_MODULES_CACHE": f"{HF_HOME}/modules",
+            "TRANSFORMERS_CACHE": f"{HF_HOME}/transformers",
+            "HF_HUB_OFFLINE": "1",
+            "TRANSFORMERS_OFFLINE": "1",
+            "HF_DATASETS_OFFLINE": "1",
+            "HF_HUB_DISABLE_TELEMETRY": "1",
+        }
+    )
+
+
+cutoff = config["cutoff_prediction"]
+core_min_pmcs = config.get("core_min_pmcs", 2)
+core_min_relation_score = config.get("core_min_relation_score", 0.90)
+core_min_entity_score = config.get("core_min_entity_score", 0.90)
+core_min_strain_score = config.get("core_min_strain_score", 0.95)
+output_path = config["output_path"]
+preds = f"{output_path}/preds" + str(config["dataset"])
 labels = config["rel_labels"]
 cuda = config["cuda_devices"]
+pmc_file = config["pmc_parquet_file"]
+straininfo_designations = config["straininfo_designations_file"]
+straininfo_version = config["straininfo_version"]
+ontology_aliases = config.get(
+    "ontology_aliases_file",
+    "resources/ontologies/runtime/aliases.parquet",
+)
+ontology_manifest = config.get(
+    "ontology_manifest_file",
+    "resources/ontologies/runtime/manifest.json",
+)
+straininfo_assembly_workers = int(config.get("straininfo_assembly_workers", 8))
+straininfo_max_failure_fraction = float(
+    config.get("straininfo_max_failure_fraction", 0.01)
+)
+CPU_PARTITION = config.get("slurm_cpu_partition", "cpu")
+GPU_PARTITION = config.get(
+    "slurm_gpu_partition", "gpu_h100,gpu_h100_il,gpu_a100_il"
+)
+DOWNLOAD_PARTITION = config.get("slurm_download_partition", "cpu_il,cpu")
+GPU_GRES = config.get("slurm_gpu_gres", "gpu:1")
+REL_FORMAT_RUNTIME = int(config.get("rel_format_runtime", 120))
+REL_FORMAT_MEM_MB = int(config.get("rel_format_mem_mb", 48000))
+REL_PREDICTION_RUNTIME = int(config.get("rel_prediction_runtime", 600))
+REL_PREDICTION_MEM_MB = int(config.get("rel_prediction_mem_mb", 32000))
+REL_ROW_BATCH_SIZE = int(config.get("rel_row_batch_size", 8192))
+REL_INFERENCE_BATCH_SIZE = int(config.get("rel_inference_batch_size", 256))
+REL_GROUP_RUNTIME = int(config.get("rel_group_runtime", 240))
+REL_GROUP_MEM_MB = int(config.get("rel_group_mem_mb", 64000))
+REL_GROUP_WORKERS = int(config.get("rel_group_workers", 20))
+REL_GROUP_MATRIX_MB = int(config.get("rel_group_matrix_mb", 256))
+REL_GROUND_RUNTIME = int(config.get("rel_ground_runtime", 180))
+REL_GROUND_MEM_MB = int(config.get("rel_ground_mem_mb", 64000))
+REL_SPECIES_QC_RUNTIME = int(config.get("rel_species_qc_runtime", 180))
+REL_SPECIES_QC_MEM_MB = int(config.get("rel_species_qc_mem_mb", 64000))
+REL_NETWORK_RUNTIME = int(config.get("rel_network_runtime", 60))
+REL_NETWORK_MEM_MB = int(config.get("rel_network_mem_mb", 16000))
+REL_LINK_RUNTIME = int(config.get("rel_link_runtime", 180))
+REL_LINK_MEM_MB = int(config.get("rel_link_mem_mb", 32000))
+
+# Common resource configurations
+COMMON_RESOURCES = {
+    "slurm_partition": CPU_PARTITION,
+    "runtime": 30,
+    "mem_mb": 10000,
+}
+
+# Optimized processing - no global caches needed with polars
+
+GPU_RESOURCES = {
+    "slurm_partition": GPU_PARTITION,
+    "gres": GPU_GRES,
+    "runtime": REL_PREDICTION_RUNTIME,
+    "mem_mb": REL_PREDICTION_MEM_MB,
+}
 
 
 rule all:
     input:
-        f"{preds}/REL_output/strains_assemblies.txt"
+        f"{preds}/REL_output/strains_assemblies.txt",
+        f"{preds}/network.tsv",
+        f"{preds}/network_pmc.tsv",
+        f"{preds}/network_evidence_summary.tsv",
+        f"{preds}/network_core.tsv",
+        f"{preds}/REL_output/reconciliation_summary.json",
+        f"{preds}/REL_output/preds_straininfo_grounded.pqt",
+        f"{preds}/REL_output/ontology_groundings.parquet",
+        f"{preds}/REL_output/strain_taxonomy_groundings.parquet",
+        f"{preds}/REL_output/ontology_grounding_summary.json",
+        f"{preds}/REL_output/preds_straininfo_species_qc.pqt",
+        f"{preds}/REL_output/species_qc_quarantine.parquet",
+        f"{preds}/REL_output/species_qc_audit.parquet",
+        f"{preds}/REL_output/species_qc_summary.json",
+        f"{preds}/network_ontology.tsv",
+        f"{preds}/network_ontology_pmc.tsv",
+        f"{preds}/network_ontology_evidence_summary.tsv",
+        f"{preds}/network_ontology_core.tsv",
+        f"{preds}/network_species_qc.tsv",
+        f"{preds}/network_species_qc_pmc.tsv",
+        f"{preds}/network_species_qc_evidence_summary.tsv",
+        f"{preds}/network_species_qc_core.tsv",
 
 
 rule format_sentences:
@@ -29,44 +124,22 @@ rule format_sentences:
     output:
         f"{preds}/NER_output/ner_preds.parquet",
     resources:
-        slurm_partition="single",
-        runtime=100,
-        mem_mb=20000
-    run:
-        df = pd.read_parquet(input[0])
-        df.insert(0, "formatted_text", "")
-        for i in df.iterrows():
-            text = i[1]["text"]
-            ss = i[1]["start_strain"]
-            es = i[1]["end_strain"]
-
-            ner = i[1]["ner"]
-            sn = int(i[1]["start"])
-            en = int(i[1]["end"])
-            # do the latest substitution first
-            if ss > sn:
-                if es > en:
-                    stext = text[:ss] + "@STRAIN$" + text[es:]
-                    ntext = stext[:sn] + "@" + ner + "$" + stext[en:]
-                    df.loc[i[0], "formatted_text"] = ntext
-                else:
-                    continue
-            else:
-                if en > es:
-                    ntext = text[:sn] + "@" + ner + "$" + text[en:]
-                    stext = ntext[:ss] + "@STRAIN$" + ntext[es:]
-                    df.loc[i[0], "formatted_text"] = stext
-                else:
-                    continue
-        df.to_parquet(output[0])
+        slurm_partition=CPU_PARTITION,
+        runtime=REL_FORMAT_RUNTIME,
+        mem_mb=REL_FORMAT_MEM_MB,
+    shell:
+        """
+        python scripts/format_relation_sentences.py \
+          {input[0]} \
+          --output {output[0]}
+        """
 
 
 rule make_device_file:
     output:
         f"{preds}/REL_output/device_models.txt",
     resources:
-        slurm_partition="single",
-        runtime=30,
+        **COMMON_RESOURCES,
     run:
         dev = [str(x) for x in cuda]
         models = [x + " " + y for x, y in zip(itertools.cycle(dev), labels)]
@@ -82,18 +155,24 @@ rule run_all_models:
     output:
         preds + "/REL_output/{l}.parquet",
     conda:
-        "torch"
+        "envs/pytorch.yml"
     resources:
-        slurm_partition="gpu_4",
-        slurm_extra="--gres=gpu:1",
-        runtime=350,
+        **GPU_RESOURCES,
     shell:
         """
         while read -r d m; do
             if [ "$m" = "{wildcards.l}" ]; then
-                python scripts/rel_prediction.py --model $m --device $d --output {preds}/REL_output/$m.parquet --input {input[0]} 
+                export CUDA_VISIBLE_DEVICES=$d
+                python -c "import torch; print(f'Using GPU: {{torch.cuda.is_available()}}'); print(f'GPU Device: {{torch.cuda.get_device_name(0) if torch.cuda.is_available() else "None"}}')"
+                python scripts/rel_prediction.py \
+                  --model $m \
+                  --device 0 \
+                  --output {preds}/REL_output/$m.parquet \
+                  --input {input[0]} \
+                  --row-batch-size {REL_ROW_BATCH_SIZE} \
+                  --inference-batch-size {REL_INFERENCE_BATCH_SIZE}
             fi
-            done < {input[1]}
+        done < {input[1]}
         """
 
 
@@ -103,432 +182,396 @@ rule merge_preds:
     output:
         f"{preds}/REL_output/preds.pqt",
     resources:
-        slurm_partition="single",
-        runtime=300,
-        mem_mb=20000
+        slurm_partition=CPU_PARTITION,
+        runtime=90,
+        mem_mb=24000,
     run:
-        l = []
-        for i in input:
-            l.append(pd.read_parquet(i))
-        df = pd.concat(l)
+        import sys
 
-        d = pd.concat(
+        sys.path.append("scripts")
+        from entity_normalization import (
+            normalize_compounds,
+            filter_uninterpretable_entities,
+            apply_length_filters,
+            normalize_strain_entities,
+            normalize_entity_column,
+        )
+
+        # Use polars for efficient processing - no more caching needed
+        # Ensure consistent column ordering before concatenation
+        df_list = []
+        for file_path in input:
+            df_temp = pl.read_parquet(file_path)
+            # Select columns in consistent order to avoid column mismatch errors
+            df_temp = df_temp.select(sorted(df_temp.columns))
+            df_list.append(df_temp)
+        df = pl.concat(df_list)
+
+        # Expand re_result JSON column efficiently with polars
+        df = df.with_columns(
             [
-                df.drop(columns="re_result"),
-                df.re_result.apply(pd.Series).add_suffix("_rel"),
-            ],
-            axis=1,
-        )
+                pl.col("re_result").struct.field("label").alias("label_rel"),
+                pl.col("re_result").struct.field("score").alias("score_rel"),
+            ]
+        ).drop("re_result")
+        # Apply optimized normalizations using the new module
+        df = normalize_compounds(df)
+        df = apply_length_filters(df)
+        df = filter_uninterpretable_entities(df)
+        df = normalize_strain_entities(df)
+        df = normalize_entity_column(df, "word", "GENERAL")
 
-        d.loc[:, "word_strain_qc"] = (
-            d.word_strain.str.replace("strain ", "", regex=True)
-            .str.replace("pv ", "pv. ", regex=True)
-            .str.replace("str ", "str. ", regex=True)
-            .str.replace("‐", "-", regex=True)
-            .str.replace("subsp ", "subsp. ", regex=True)
-            .str.replace("pseudomonas.", "pseudomonas")
-            .str.replace(
-                "pseudomonas syringae dc3000", "pseudomonas syringae pv. tomato dc3000"
-            )
-            .str.replace("dsm -", "dsm", regex=True)
-            .str.replace("dsm =", "dsm", regex=True)
-            .str.replace("atcc #", "atcc", regex=True)
-            .str.replace("atcc -", "atcc", regex=True)
-            .str.replace("pcc -", "pcc", regex=True)
-            .str.replace("vpi -", "vpi", regex=True)
-            .str.replace("dfl -", "dfl", regex=True)
-            .str.replace("lf -", "lf", regex=True)
-            .str.replace("fachb -", "fachb", regex=True)
-            .str.replace("nies -", "nies", regex=True)
-            .str.replace("tomato -", "tomato", regex=True)
-            .str.replace("cms -", "cms", regex=True)
-            .str.replace("wvu -", "wvu", regex=True)
-            .str.replace("pseudomonas sp ", "pseudomonas sp. ", regex=True)
-            .str.replace(
-                "rhizobium leguminosarum bv ",
-                    "rhizobium leguminosarum bv. ",
-                    regex=True,
-                )
-                .str.replace("sphingomonas sp ", "sphingomonas sp. ", regex=True)
-                .str.replace("streptomyces sp ", "streptomyces sp. ", regex=True)
-                .str.replace("synechococcus sp pcc", "synechococcus sp. pcc", regex=True)
-                .str.replace("synechococcus sp. 7002", "synechococcus sp. pcc 7002")
-                .str.replace("bacillus sp", "bacillus sp.", regex=True)
-                .str.replace(
-                    "verrucosispora maris ab 18 - 032",
-                    "verrucosispora maris ab - 18 - 032",
-                    regex=True,
-                )
-                .str.replace("nies 843", "nies - 843", regex=True)
-                .str.replace("nostoc pcc - 7524", "nostoc pcc 7524", regex=True)
-                .str.replace("nostoc pcc7524", "nostoc pcc 7524", regex=True)
-                .str.replace("nostoc sp ", "nostoc sp. ", regex=True)
-                .str.replace("^acidiphilum", "acidiphilium", regex=True)
-                .str.replace("flos aquae", "flos - aquae", regex=True)
-                .str.replace(
-                    "bacillus licheniformis 9945a",
-                    "bacillus licheniformis atcc 9945a",
-                    regex=True,
-                )
-                .str.replace(
-                    "bacillus licheniformis dsm 13 = atcc 14580",
-                    "bacillus licheniformis atcc 14580",
-                    regex=True,
-                )
-                .str.replace(
-                    "bacillus licheniformis dsm 13",
-                    "bacillus licheniformis atcc 14580",
-                    regex=True,
-                )
-                .str.replace(
-                "bacillus subtilis subsp. subtilis str. 168", "bacillus subtilis 168"
-            )
-            .str.replace(
-                "bacillus subtilis subsp. subtilis 168", "bacillus subtilis 168"
-            )
-            .str.replace("eggerthella.", "eggerthella")
-            .str.replace("gg\.$", "gg", regex=True)
-            .str.replace(
-                "lachnospiraceae bacterium 3 1 57faa ct1",
-                    "lachnospiraceae bacterium 3 - 1 - 57faa - ct1",
-                )
-                .str.replace(
-                "lactococcus lactis io - 1", "lactococcus lactis subsp. lactis io - 1"
-            )
-            .str.replace("la -", "la", regex=True)
-            .str.replace("ncfm\.$", "ncfm", regex=True)
-            .str.replace("methylobacterium.", "methylobacterium")
-            .str.replace("20z.", "20z")
-            .str.replace("bcg -", "bcg")
-            .str.replace("smegmatis -", "smegmatis")
-            .str.replace("H37Rv -", "H37Rv")
-            .str.replace("tuberculosis -", "tuberculosis")
-            .str.replace(
-                "rhodobacter sphaeroides 2. 4. 1", "rhodobacter sphaeroides 2 - 4 - 1"
-            )
-            .str.replace("ip32953", "ip 32953")
-            .str.replace("87. 22", "87 - 22")
-            .str.replace("ES−1", "ES - 1")
-            .str.replace("escherichia coli -", "escherichia coli")
-            .str.replace("enterococcus faecalis -", "enterococcus faecalis")
-            .str.replace("dh5 -", "dh5")
-            .str.replace("escherichia.", "escherichia")
-            .str.replace("enterococcus.", "enterococcus")
-        )
-
-        d.loc[:, "word_qc"] = (
-            # general
-            d.word.str.replace("‐", "-", regex=True)
-            .str.replace("’", "'", regex=True)
-            # medium
-            .str.replace("bertini", "bertani", regex=True)
-            .str.replace("^luria - bertani$", "lb", regex=True)
-            .str.replace("^luria ‐ bertani$", "lb", regex=True)
-            .str.replace("^luria - bertani \( lb \)$", "lb", regex=True)
-            .str.replace("^brain heart infusion$", "bhi", regex=True)
-            .str.replace("^brain - heart infusion$", "bhi", regex=True)
-            .str.replace("^brain heart infusion broth$", "bhi broth", regex=True)
-            .str.replace(
-                "^brain heart infusion \( bhi \) broth$", "bhi broth", regex=True
-            )
-            .str.replace("^brain - heart infusion broth$", "bhi broth", regex=True)
-            .str.replace("^lysogeny broth \( lb \)$", "lb", regex=True)
-            .str.replace("^lysogeny broth$", "lb", regex=True)
-            .str.replace("^lb medium$", "lb", regex=True)
-            .str.replace("^lb - agar$", "lb agar", regex=True)
-            .str.replace("^lb - broth$", "lb broth", regex=True)
-            .str.replace("^luria bertani$", "lb", regex=True)
-            .str.replace("^luria bertani \( lb \)$", "lb", regex=True)
-            .str.replace("^luria broth \( lb \)$", "lb broth", regex=True)
-            .str.replace("^luria broth$", "lb broth", regex=True)
-            .str.replace("^luria - bertani \( lb \) broth$", "lb broth", regex=True)
-            .str.replace("^luria - bertani broth$", "lb broth", regex=True)
-            .str.replace("^luria - bertani agar$", "lb agar", regex=True)
-            .str.replace("^luria bertani broth$", "lb broth", regex=True)
-            .str.replace("^tryptic soy broth ( tsb )$", "tsb", regex=True)
-            .str.replace("^tryptic soy broth$", "tsb", regex=True)
-            .str.replace("^liquid lb$", "lb broth", regex=True)
-            .str.replace("^lb liquid$", "lb broth", regex=True)
-            .str.replace("^muller hinton agar$", "mueller hinton agar", regex=True)
-            .str.replace("^tryptic soy broth$", "tsb", regex=True)
-            .str.replace("^tryptic soy broth \( tsb \)$", "tsb", regex=True)
-            .str.replace("^nutrient broth$", "nb", regex=True)
-            .str.replace("^mueller−hinton$", "mueller hinton", regex=True)
-            .str.replace("^mueller − hinton$", "mueller hinton", regex=True)
-            .str.replace("^tryptic -", "tryptic", regex=True)
-            .str.replace("^mueller - hinton$", "mueller hinton", regex=True)
-            .str.replace("^mueller-hinton", "mueller hinton", regex=True)
-            .str.replace("^terrific - broth -", "terrific broth", regex=True)
-            .str.replace("^nematode - growth$", "nematode growth", regex=True)
-            # metabolite
-            .str.replace("^acetyl - coa$", "acetyl coa", regex=True)
-            # phenotype
-            .str.replace("^gram- negative$", "gram - negative", regex=True)
-            .str.replace("^gram- positive$", "gram - negative", regex=True)
-            .str.replace("^gram positive$", "gram - positive", regex=True)
-            .str.replace("^gram negative$", "gram - negative", regex=True)
-            .str.replace("^gram-positive$", "gram - positive", regex=True)
-            .str.replace("^gram-negative$", "gram - negative", regex=True)
-            .str.replace("^gram ‐ negative$", "gram - negative", regex=True)
-            .str.replace("^gram - stain - negative$", "gram - negative", regex=True)
-            .str.replace("^hydrogen oxidizing$", "hydrogen - oxidizing", regex=True)
-            .str.replace("^acetate oxidizing$", "acetate - oxidizing", regex=True)
-            .str.replace("^manganese oxidizing", "manganese - oxidizing", regex=True)
-            .str.replace("^iron reducing$", "iron - reducing", regex=True)
-            .str.replace("^sulfur reducing$", "sulfur - reducing", regex=True)
-            .str.replace("^metal reducing$", "metal - reducing", regex=True)
-            .str.replace("^nitrogen fixing$", "nitrogen - fixing", regex=True)
-            .str.replace("^iron-reducing$", "iron - reducing", regex=True)
-            .str.replace("^nitrate reducing$", "nitrate - reducing", regex=True)
-            .str.replace("^methanotrophs$", "methanotroph", regex=True)
-            .str.replace(
-                "^facultatively anaerobic$", "facultative anaerobic", regex=True
-            )
-            .str.replace("^facultative anaerobe$", "facultative anaerobic", regex=True)
-            .str.replace("^anaerobe$", "anaerobic", regex=True)
-            .str.replace("^n - fixing$", "nitrogen - fixing", regex=True)
-            .str.replace("^fast-growing$", "fast - growing", regex=True)
-            .str.replace("^salt tolerant$", "salt - tolerant", regex=True)
-            # isolate
-            .str.replace("^marine sediments$", "marine sediment", regex=True)
-            .str.replace("^human faeces$", "human feces", regex=True)
-            .str.replace("^surface waters$", "surface water", regex=True)
-            .str.replace("^sea water$", "seawater", regex=True)
-            .str.replace("^sediments$", "sediment", regex=True)
-            .str.replace("^soils$", "soil", regex=True)
-            .str.replace("^water sample?$", "water", regex=True)
-            .str.replace("^stool$", "feces", regex=True)
-            .str.replace("^soil sample?$", "soil", regex=True)
-            .str.replace(
-                "^moss - dominated soil crusts$",
-                "moss - dominated soil crust",
-                regex=True,
-            )
-            .str.replace("chromium contaminated", "chromium - contaminated", regex=True)
-            .str.replace("deep - subsurface", "deep subsurface", regex=True)
-            # morphology
-            .str.replace("^biofilms$", "biofilm", regex=True)
-            .str.replace("^spores$", "spore", regex=True)
-            .str.replace("^endospores$", "endospore", regex=True)
-            .str.replace("^heterocysts$", "heterocyst", regex=True)
-            .str.replace("^filaments$", "filament", regex=True)
-            .str.replace("^rod-shaped$", "rod - shaped", regex=True)
-            .str.replace("^rod shaped$", "rod - shaped", regex=True)
-            .str.replace("wrinkled colonies", "wrinkled colony", regex=True)
-            # compound
-            .str.replace("^heavy metals$", "heavy metal", regex=True)
-            .str.replace("^hydrocarbons$", "hydrocarbon", regex=True)
-            .str.replace("^cu$", "copper", regex=True)
-            .str.replace("^metals", "metal", regex=True)
-            .str.replace("^zn$", "zinc", regex=True)
-            .str.replace("^ni$", "nickel", regex=True)
-            # organism
-            .str.replace("^humans$", "human", regex=True)
-            .str.replace("^mice$", "mouse", regex=True)
-            .str.replace("^birds$", "bird", regex=True)
-            .str.replace("^soybeans$", "soybean", regex=True)
-            .str.replace("^wild boar$", "wild boar", regex=True)
-            .str.replace("^chickens$", "chicken", regex=True)
-            .str.replace("^cockroaches$", "cockroach", regex=True)
-            .str.replace("^dogs$", "dog", regex=True)
-            .str.replace("^insects$", "insect", regex=True)
-            .str.replace("^legumes$", "legume", regex=True)
-            .str.replace("^marine sponges$", "marine sponge", regex=True)
-            .str.replace("^mosquitoes$", "mosquito", regex=True)
-            .str.replace("^potatoes$", "potato", regex=True)
-            # effect
-            .str.replace("^antimicrobial activity$", "antimicrobial", regex=True)
-            .str.replace("^antibacterial activity$", "antibacterial", regex=True)
-            .str.replace("^antibacterial effects$", "antibacterial", regex=True)
-            .str.replace("^antifungal activity$", "antifungal", regex=True)
-            .str.replace("^plant - growth", "plant growth", regex=True)
-            .str.replace("^plant-growth", "plant growth", regex=True)
-            .str.replace("plant beneficial", "plant - beneficial", regex=True)
-        )
-        d[d["score_rel"] > cutoff].to_parquet(output[0])
+        # Filter by score threshold and save
+        df = df.filter(pl.col("score_rel") > cutoff)
+        df.write_parquet(output[0], compression="snappy")
 
 
-rule download_strainselect:
+rule match_straininfo:
+    input:
+        predictions=f"{preds}/REL_output/preds.pqt",
+        designations=straininfo_designations,
     output:
-        f"{preds}/strainselect/StrainSelect21_edges.tab.txt",
-        f"{preds}/strainselect/StrainSelect21_vertices.tab.txt",
+        matched=f"{preds}/REL_output/preds_straininfo.pqt",
+        summary=f"{preds}/REL_output/straininfo_match_summary.json",
     resources:
-        slurm_partition="single",
-        runtime=30,
+        slurm_partition=CPU_PARTITION,
+        runtime=240,
+        mem_mb=32000,
+        cpus_per_task=4,
     shell:
-        "wget https://gg-sg-web.s3-us-west-2.amazonaws.com/downloads/strainselect_database/StrainSelect21/StrainSelect21_edges.tab.txt -O {output[0]}; wget https://gg-sg-web.s3-us-west-2.amazonaws.com/downloads/strainselect_database/StrainSelect21/StrainSelect21_vertices.tab.txt -O {output[1]}"
+        "python scripts/match_straininfo_predictions.py {input.predictions} {input.designations} --output {output.matched} --summary {output.summary}"
 
-rule split_batches_strainselect:
+
+rule group_entities:
     input:
-        preds_file=f"{preds}/REL_output/preds.pqt",
+        f"{preds}/REL_output/preds_straininfo.pqt",
     output:
-        batch_files=expand(f"{preds}/REL_output/batched_input/{{batch_id}}.pqt", batch_id=range(0, 300)),
+        f"{preds}/REL_output/preds_straininfo_grouped.pqt",
     resources:
-        slurm_partition="single",
-        runtime=100,
-        mem_mb=10000,
-        tasks=2
-    run:
-        df = pd.read_parquet(input[0])
-        df["vertex_dot"] = df.word_strain_qc.str.replace(" ",".").str.replace(".number.","").str.replace("atcc.no","atcc").str.replace("mtcc.no","mtcc").str.replace("cgmcc.no","cgmcc").str.replace("dsm.no","dsm").str.replace("-",".").str.replace("atcc","atcc.").str.replace("mtcc","mtcc.").str.replace("dsm","dsm.").str.replace("cgmcc","cgmcc.").str.replace("=","").str.replace("“","").str.replace("”","").str.replace('"',"").str.replace("#",".").str.replace("*",".").str.replace("^","").str.replace(":",".").str.replace("®","").str.replace("™","").str.replace("’","").str.replace("‘","").str.replace("(","").str.replace(")","").str.replace(",","").str.replace("/",".").str.replace("_",".").str.replace("Δ","").str.replace("cip","cip.").str.replace("nccp","nccp.").str.replace("...",".").str.replace("..",".")
-        df = df[~df['vertex_dot'].str.match("^[a-z]\.[a-z]+$")]
-        num_batches = 300
-        batched_df = np.array_split(df, num_batches)
-        os.makedirs(f"{preds}/REL_output/batched_input/", exist_ok=True)
-        for i, batch_df in enumerate(batched_df):
-            batch_df.to_parquet(f"{preds}/REL_output/batched_input/{i}.pqt")
+        slurm_partition=CPU_PARTITION,
+        runtime=REL_GROUP_RUNTIME,
+        mem_mb=REL_GROUP_MEM_MB,
+        cpus_per_task=REL_GROUP_WORKERS,
+    threads: REL_GROUP_WORKERS
+    shell:
+        """
+        python scripts/group_relation_entities.py \
+          {input} \
+          --output {output} \
+          --cutoff 95 \
+          --workers {threads} \
+          --matrix-mb {REL_GROUP_MATRIX_MB}
+        """
 
-rule match_batch_strainselect:
+
+rule reconcile_relation_predictions:
     input:
-        batch_file=f"{preds}/REL_output/batched_input/{{batch_id}}.pqt",
-        edges=f"{preds}/strainselect/StrainSelect21_edges.tab.txt",
-        vertices=f"{preds}/strainselect/StrainSelect21_vertices.tab.txt",
+        f"{preds}/REL_output/preds_straininfo_grouped.pqt",
     output:
-        batch_output=f"{preds}/batched_output_results/{{batch_id}}.pqt",
+        reconciled=f"{preds}/REL_output/preds_straininfo_reconciled.pqt",
+        summary=f"{preds}/REL_output/reconciliation_summary.json",
     resources:
-        slurm_partition="single",
-        runtime=300,
-        mem_mb=180000,
-        tasks=40
-    run:
-        workers = 40
-
-        df = pd.read_parquet(input[0])
-        edges = pd.read_csv(input[1], sep="\t")
-        vertices = pd.read_csv(input[2], sep="\t",usecols = [0,1,2])
-        vertices["vertex_dot"] = vertices.vertex.str.replace("_", ".").str.lower()
-
-        strains = df.vertex_dot.str.replace("\.$","",regex=True).str.replace("^\.","",regex=True).unique()
-        strains = [strain for strain in strains if len(strain.replace(".","")) > 2]
-
-        vertices_noass = vertices[(vertices.vertex_type.str.endswith("_assembly") == False)&(vertices.vertex_type != "gold_org")&(vertices.vertex_type != "patric_genome")&(vertices.vertex_type != "kegg_genome")&(vertices.vertex.str.contains("GCF_") == False)&(vertices.vertex.str.contains("GCA_") == False)].vertex_dot.to_list() # Remove assembly accessions
-
-        def all_combinations(text):
-            for length in range(len(text) + 1):
-                for combo in itertools.combinations(text.split('.'), length):
-                    yield '.'.join(combo)
-
-        def filter_strains(df):
-            def check_strainselectid(group):
-                return len(group['StrainSelectID'].unique()) == 1
-
-            filtered = df.groupby('strain').filter(check_strainselectid)
-
-            return filtered.groupby('strain').head(1)
-
-        def g(df):
-            return df[df.groupby('strain')['score_partial'].transform("max") == df['score_partial']]
-
-        def gf(df):
-            return df[df.groupby('strain')['score_full'].transform("max") == df['score_full']]
-
-        def to_sparse(chunk):
-            return csr_matrix(chunk)
-
-        all_matches_partial = process.cdist(strains, vertices_noass, scorer=fuzz.partial_ratio, workers=workers, score_cutoff=95)
-
-        dask_array = da.from_array(all_matches_partial, chunks=(all_matches_partial.shape[0], all_matches_partial.shape[1]//(workers - 1)))
-        sparse_matrix_dask = dask_array.map_blocks(to_sparse, dtype=csr_matrix)
-        all_matches_partial_sparse = sparse_matrix_dask.compute()
-
-        nonzero_row_indices, nonzero_col_indices = all_matches_partial_sparse.nonzero()
-        nonzero_values = all_matches_partial_sparse.data
-
-        df_all_matches_partial = pd.DataFrame({
-            'strain': nonzero_row_indices,
-            'strainselect': nonzero_col_indices,
-            'score_partial': nonzero_values
-        })
-
-        df_all_matches_partial['strain'] = df_all_matches_partial['strain'].map(lambda x: strains[x])
-        df_all_matches_partial['strainselect'] = df_all_matches_partial['strainselect'].map(lambda x: vertices_noass[x])
-
-        high_abundant = df_all_matches_partial.groupby("strain").size().sort_values(ascending=False)
-        high_abundant = high_abundant[high_abundant < 2000].index.to_list()
-        filtered_df_all_matches_partial = df_all_matches_partial[df_all_matches_partial['strain'].isin(high_abundant)].copy()
-
-        filtered_df_all_matches_partial.loc[:,'score_parts'] = filtered_df_all_matches_partial.apply(
-            lambda row: process.extractOne(row['strain'], list(all_combinations(row['strainselect']))[1:],score_cutoff=60)[1], axis=1
-        )
-
-        filtered_df_all_matches_partial = filtered_df_all_matches_partial.merge(vertices, left_on="strainselect", right_on="vertex_dot")
-
-        df_matches_partial = filter_strains(g(filtered_df_all_matches_partial))
-        df_matches_partial = df_matches_partial[df_matches_partial['score_partial'] > 70]
-        df_matches_partial = df_matches_partial[~((df_matches_partial['score_parts'] <= 90) & (df_matches_partial['vertex_type'] == "biocyc_pgdb"))]
-
-        # Full matches
-        strains_left = list(set(strains) - set(df_matches_partial['strain'].unique()))
-
-        all_matches_full = process.cdist(strains_left, vertices_noass, workers=workers, score_cutoff=90)
-
-        dask_array = da.from_array(all_matches_full, chunks=(all_matches_full.shape[0], all_matches_full.shape[1]//(workers -1 )))
-        sparse_matrix_dask = dask_array.map_blocks(to_sparse, dtype=csr_matrix)
-        all_matches_full_sparse = sparse_matrix_dask.compute()
+        slurm_partition=CPU_PARTITION,
+        runtime=REL_GROUP_RUNTIME,
+        mem_mb=REL_GROUP_MEM_MB,
+        cpus_per_task=4,
+    threads: 4
+    shell:
+        """
+        python scripts/reconcile_relation_predictions.py \
+          {input} \
+          --output {output.reconciled} \
+          --summary {output.summary}
+        """
 
 
-        nonzero_row_indices, nonzero_col_indices = all_matches_full_sparse.nonzero()
-        nonzero_values = all_matches_full_sparse.data
-
-        df_all_matches_full = pd.DataFrame({
-            'strain': nonzero_row_indices,
-            'strainselect': nonzero_col_indices,
-            'score_full': nonzero_values
-        })
-
-        df_all_matches_full['strain'] = df_all_matches_full['strain'].map(lambda x: strains_left[x])
-        df_all_matches_full['strainselect'] = df_all_matches_full['strainselect'].map(lambda x: vertices_noass[x])
-
-        filtered_df_all_matches_full = df_all_matches_full.merge(vertices, left_on="strainselect", right_on="vertex_dot")
-
-        df_matches_full = filter_strains(gf(filtered_df_all_matches_full))
-
-        matches = pd.concat([df_matches_full, df_matches_partial], ignore_index=True)
-
-        final = df.merge(matches,left_on="vertex_dot", right_on="strain", how="left")
-        final = final.drop(columns = ["vertex_dot_x", "vertex_dot_y","strainselect","strain"])
-        final.rename(columns={"score":"ner_score","vertex":"strainselect_vertex"})
-        final.to_parquet(output[0])
-
-rule merge_batch_outputs_strainselect:
+rule ground_ontology:
     input:
-        batch_outputs=expand(f"{preds}/batched_output_results/{{batch_id}}.pqt", batch_id=range(0, 300)),
+        predictions=f"{preds}/REL_output/preds_straininfo_reconciled.pqt",
+        aliases=ontology_aliases,
+        manifest=ontology_manifest,
     output:
-        merged_output=f"{preds}/REL_output/preds_strainselect.pqt",
+        grounded=f"{preds}/REL_output/preds_straininfo_grounded.pqt",
+        mapping=f"{preds}/REL_output/ontology_groundings.parquet",
+        strain_mapping=f"{preds}/REL_output/strain_taxonomy_groundings.parquet",
+        summary=f"{preds}/REL_output/ontology_grounding_summary.json",
     resources:
-        slurm_partition="single",
-        runtime=100,
-        mem_mb=20000
-    run:
-        l = []
-        for i in input:
-            l.append(pd.read_parquet(i))
-        df = pd.concat(l)
-        df.to_parquet(output[0])
+        slurm_partition=CPU_PARTITION,
+        runtime=REL_GROUND_RUNTIME,
+        mem_mb=REL_GROUND_MEM_MB,
+        cpus_per_task=4,
+    threads: 4
+    shell:
+        """
+        python scripts/ground_relation_ontology.py \
+          {input.predictions} \
+          {input.aliases} \
+          {input.manifest} \
+          --output {output.grounded} \
+          --mapping-output {output.mapping} \
+          --strain-taxonomy-mapping-output {output.strain_mapping} \
+          --summary {output.summary}
+        """
 
 
-rule write_download_file:
+rule qc_species_predictions:
     input:
-        f"{preds}/REL_output/preds_strainselect.pqt",
-        f"{preds}/strainselect/StrainSelect21_vertices.tab.txt",
+        predictions=f"{preds}/REL_output/preds_straininfo_grounded.pqt",
+        aliases=ontology_aliases,
+        manifest=ontology_manifest,
     output:
-        f"{preds}/REL_output/strains_assemblies.txt"
+        accepted=f"{preds}/REL_output/preds_straininfo_species_qc.pqt",
+        quarantine=f"{preds}/REL_output/species_qc_quarantine.parquet",
+        audit=f"{preds}/REL_output/species_qc_audit.parquet",
+        summary=f"{preds}/REL_output/species_qc_summary.json",
     resources:
-        slurm_partition="single",
-        runtime=30,
-        mem_mb=10000,
-    run:
-        df = pd.read_parquet(input[0])
+        slurm_partition=CPU_PARTITION,
+        runtime=REL_SPECIES_QC_RUNTIME,
+        mem_mb=REL_SPECIES_QC_MEM_MB,
+        cpus_per_task=4,
+    threads: 4
+    shell:
+        """
+        python scripts/qc_species_predictions.py \
+          {input.predictions} \
+          {input.aliases} \
+          {input.manifest} \
+          --accepted-output {output.accepted} \
+          --quarantine-output {output.quarantine} \
+          --audit-output {output.audit} \
+          --summary-output {output.summary}
+        """
 
-        df = df.dropna(subset="StrainSelectID")
-        vertices = pd.read_csv(input[1],sep="\t",usecols = [0,1,2])
-        v_rs = vertices[vertices["vertex_type"]=="rs_assembly"]
-        merged = df.merge(v_rs, on ="StrainSelectID")
-        merged.loc[:,"assemblies"] = merged["StrainSelectID"] + "/" + merged["vertex_y"]
-        assemblies = merged.drop_duplicates("assemblies").assemblies.to_list()
 
-        with open(output[0],"w") as f:
-            for a in assemblies:
-                f.write(a+"\n")
+rule resolve_straininfo_assemblies:
+    input:
+        f"{preds}/REL_output/preds_straininfo_reconciled.pqt",
+    output:
+        assemblies=f"{preds}/straininfo/assemblies.parquet",
+        manifest=f"{preds}/REL_output/strains_assemblies.txt",
+        summary=f"{preds}/straininfo/assembly_summary.json",
+    resources:
+        slurm_partition=DOWNLOAD_PARTITION,
+        runtime=240,
+        mem_mb=8000,
+        cpus_per_task=1,
+    shell:
+        "python scripts/fetch_straininfo_assemblies.py {input} --expected-version {straininfo_version} --workers {straininfo_assembly_workers} --max-failure-fraction {straininfo_max_failure_fraction} --output {output.assemblies} --manifest-output {output.manifest} --summary {output.summary}"
 
 
+rule link_pmc:
+    input:
+        f"{preds}/REL_output/preds_straininfo_reconciled.pqt",
+        pmc_file,
+    output:
+        f"{preds}/REL_output/preds_straininfo_grouped_pmc.pqt",
+    resources:
+        slurm_partition=CPU_PARTITION,
+        runtime=REL_LINK_RUNTIME,
+        mem_mb=REL_LINK_MEM_MB,
+        cpus_per_task=4,
+    threads: 4
+    shell:
+        """
+        python scripts/link_relation_evidence.py predictions \
+          {input[0]} \
+          {input[1]} \
+          --output {output}
+        """
+
+
+rule create_network:
+    input:
+        f"{preds}/REL_output/preds_straininfo_reconciled.pqt",
+    output:
+        f"{preds}/network.tsv",
+        f"{preds}/strains.txt",
+    resources:
+        slurm_partition=CPU_PARTITION,
+        runtime=REL_NETWORK_RUNTIME,
+        mem_mb=REL_NETWORK_MEM_MB,
+        cpus_per_task=4,
+    threads: 4
+    shell:
+        """
+        python scripts/create_relation_network.py \
+          {input} \
+          --network-output {output[0]} \
+          --strains-output {output[1]}
+        """
+
+rule link_pmc_network:
+    input:
+        f"{preds}/network.tsv",
+        f"{preds}/REL_output/preds_straininfo_grouped_pmc.pqt",
+    output:
+        evidence=f"{preds}/network_pmc.tsv",
+        summary=f"{preds}/network_evidence_summary.tsv",
+        core=f"{preds}/network_core.tsv",
+    resources:
+        slurm_partition=CPU_PARTITION,
+        runtime=REL_LINK_RUNTIME,
+        mem_mb=REL_LINK_MEM_MB,
+        cpus_per_task=4,
+    threads: 4
+    shell:
+        """
+        python scripts/link_relation_evidence.py network \
+          {input[0]} \
+          {input[1]} \
+          --output {output.evidence}
+        python scripts/summarize_network_evidence.py \
+          {output.evidence} \
+          --summary-output {output.summary} \
+          --core-output {output.core} \
+          --min-pmcs {core_min_pmcs} \
+          --min-relation-score {core_min_relation_score} \
+          --min-entity-score {core_min_entity_score} \
+          --min-strain-score {core_min_strain_score}
+        """
+
+
+rule link_ontology_pmc:
+    input:
+        f"{preds}/REL_output/preds_straininfo_grounded.pqt",
+        pmc_file,
+    output:
+        f"{preds}/REL_output/preds_straininfo_grounded_pmc.pqt",
+    resources:
+        slurm_partition=CPU_PARTITION,
+        runtime=REL_LINK_RUNTIME,
+        mem_mb=REL_LINK_MEM_MB,
+        cpus_per_task=4,
+    threads: 4
+    shell:
+        """
+        python scripts/link_relation_evidence.py predictions \
+          {input[0]} \
+          {input[1]} \
+          --output {output}
+        """
+
+
+rule create_ontology_network:
+    input:
+        f"{preds}/REL_output/preds_straininfo_grounded.pqt",
+    output:
+        f"{preds}/network_ontology.tsv",
+        f"{preds}/strains_ontology.txt",
+    resources:
+        slurm_partition=CPU_PARTITION,
+        runtime=REL_NETWORK_RUNTIME,
+        mem_mb=REL_NETWORK_MEM_MB,
+        cpus_per_task=4,
+    threads: 4
+    shell:
+        """
+        python scripts/create_relation_network.py \
+          {input} \
+          --network-output {output[0]} \
+          --strains-output {output[1]}
+        """
+
+
+rule link_ontology_pmc_network:
+    input:
+        f"{preds}/network_ontology.tsv",
+        f"{preds}/REL_output/preds_straininfo_grounded_pmc.pqt",
+    output:
+        evidence=f"{preds}/network_ontology_pmc.tsv",
+        summary=f"{preds}/network_ontology_evidence_summary.tsv",
+        core=f"{preds}/network_ontology_core.tsv",
+    resources:
+        slurm_partition=CPU_PARTITION,
+        runtime=REL_LINK_RUNTIME,
+        mem_mb=REL_LINK_MEM_MB,
+        cpus_per_task=4,
+    threads: 4
+    shell:
+        """
+        python scripts/link_relation_evidence.py network \
+          {input[0]} \
+          {input[1]} \
+          --output {output.evidence}
+        python scripts/summarize_network_evidence.py \
+          {output.evidence} \
+          --summary-output {output.summary} \
+          --core-output {output.core} \
+          --min-pmcs {core_min_pmcs} \
+          --min-relation-score {core_min_relation_score} \
+          --min-entity-score {core_min_entity_score} \
+          --min-strain-score {core_min_strain_score}
+        """
+
+
+rule link_species_qc_pmc:
+    input:
+        f"{preds}/REL_output/preds_straininfo_species_qc.pqt",
+        pmc_file,
+    output:
+        f"{preds}/REL_output/preds_straininfo_species_qc_pmc.pqt",
+    resources:
+        slurm_partition=CPU_PARTITION,
+        runtime=REL_LINK_RUNTIME,
+        mem_mb=REL_LINK_MEM_MB,
+        cpus_per_task=4,
+    threads: 4
+    shell:
+        """
+        python scripts/link_relation_evidence.py predictions \
+          {input[0]} \
+          {input[1]} \
+          --output {output}
+        """
+
+
+rule create_species_qc_network:
+    input:
+        f"{preds}/REL_output/preds_straininfo_species_qc.pqt",
+    output:
+        f"{preds}/network_species_qc.tsv",
+        f"{preds}/strains_species_qc.txt",
+    resources:
+        slurm_partition=CPU_PARTITION,
+        runtime=REL_NETWORK_RUNTIME,
+        mem_mb=REL_NETWORK_MEM_MB,
+        cpus_per_task=4,
+    threads: 4
+    shell:
+        """
+        python scripts/create_relation_network.py \
+          {input} \
+          --network-output {output[0]} \
+          --strains-output {output[1]}
+        """
+
+
+rule link_species_qc_pmc_network:
+    input:
+        f"{preds}/network_species_qc.tsv",
+        f"{preds}/REL_output/preds_straininfo_species_qc_pmc.pqt",
+    output:
+        evidence=f"{preds}/network_species_qc_pmc.tsv",
+        summary=f"{preds}/network_species_qc_evidence_summary.tsv",
+        core=f"{preds}/network_species_qc_core.tsv",
+    resources:
+        slurm_partition=CPU_PARTITION,
+        runtime=REL_LINK_RUNTIME,
+        mem_mb=REL_LINK_MEM_MB,
+        cpus_per_task=4,
+    threads: 4
+    shell:
+        """
+        python scripts/link_relation_evidence.py network \
+          {input[0]} \
+          {input[1]} \
+          --output {output.evidence}
+        python scripts/summarize_network_evidence.py \
+          {output.evidence} \
+          --summary-output {output.summary} \
+          --core-output {output.core} \
+          --min-pmcs {core_min_pmcs} \
+          --min-relation-score {core_min_relation_score} \
+          --min-entity-score {core_min_entity_score} \
+          --min-strain-score {core_min_strain_score}
+        """

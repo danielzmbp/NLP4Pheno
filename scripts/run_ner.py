@@ -14,10 +14,22 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """
-Fine-tuning the library models for token classification.
+Fine-tuning BERT-based models for Named Entity Recognition (NER) on bacterial phenotype data.
+
+This script trains token classification models to identify 9 entity types in scientific literature:
+- STRAIN: Bacterial strain names
+- SPECIES: Bacterial species names  
+- ISOLATE: Bacterial isolate identifiers
+- COMPOUND: Chemical compounds
+- MEDIUM: Growth media
+- ORGANISM: Other organisms (hosts, etc.)
+- PHENOTYPE: Phenotypic characteristics
+- EFFECT: Effects or outcomes
+- DISEASE: Disease names
+
+The script uses HuggingFace Transformers to fine-tune pre-trained language models
+for the NER task. It supports training, evaluation, and prediction modes.
 """
-# You can also adapt this script on your own token classification task and datasets. Pointers for this are left as
-# comments.
 
 import logging
 import os
@@ -27,8 +39,7 @@ from typing import Optional
 
 import datasets
 import numpy as np
-from datasets import ClassLabel, load_dataset, load_metric
-
+from datasets import ClassLabel, load_dataset
 import transformers
 from transformers import (
     AutoConfig,
@@ -44,6 +55,8 @@ from transformers import (
 from transformers.trainer_utils import get_last_checkpoint
 from transformers.utils import check_min_version
 from transformers.utils.versions import require_version
+
+from evaluate_utils import load_metric
 
 
 # Will error if the minimal version of Transformers is not installed. Remove at your own risks.
@@ -190,6 +203,22 @@ class DataTrainingArguments:
 
 
 def main():
+    """
+    Main training function for NER model fine-tuning.
+    
+    This function:
+    1. Parses command-line arguments for model, data, and training configuration
+    2. Loads the dataset (either from HuggingFace Hub or local files)
+    3. Tokenizes text and aligns labels with subword tokens
+    4. Initializes the model and tokenizer
+    5. Trains the model (if --do_train)
+    6. Evaluates on validation set (if --do_eval)
+    7. Makes predictions on test set (if --do_predict)
+    8. Saves predictions in CoNLL format (word<tab>label)
+    
+    The function handles BERT's subword tokenization by aligning original word-level
+    labels with the tokenized subwords, ensuring proper label assignment.
+    """
     # See all possible arguments in src/transformers/training_args.py
     # or by passing the --help flag to this script.
     # We now keep distinct sets of args, for a cleaner separation of concerns.
@@ -292,6 +321,7 @@ def main():
     # In the event the labels are not a `Sequence[ClassLabel]`, we will need to go through the dataset to get the
     # unique labels.
     def get_label_list(labels):
+        """Extract unique labels from the dataset and return sorted list."""
         unique_labels = set()
         for label in labels:
             unique_labels = unique_labels | set(label)
@@ -369,6 +399,21 @@ def main():
 
     # Tokenize all texts and align the labels with them.
     def tokenize_and_align_labels(examples):
+        """
+        Tokenize input texts and align word-level labels with subword tokens.
+        
+        This function handles the alignment between original word-level annotations
+        and BERT's subword tokenization. For each word that gets split into multiple
+        subwords, it assigns labels according to the label_all_tokens flag:
+        - If True: all subwords get the same label as the original word
+        - If False: only the first subword gets the label, others get -100 (ignored)
+        
+        Args:
+            examples: Dict containing text and label columns from the dataset
+            
+        Returns:
+            Dict with tokenized inputs, labels aligned to subwords, and word IDs
+        """
         tokenized_inputs = tokenizer(
             examples[text_column_name],
             padding=padding,
@@ -455,6 +500,22 @@ def main():
     metric = load_metric("seqeval")
 
     def compute_metrics(p):
+        """
+        Compute NER evaluation metrics using seqeval.
+        
+        Calculates precision, recall, F1-score, and accuracy for NER predictions.
+        Supports both micro-averaged (overall) and macro-averaged metrics, as well
+        as entity-level metrics for each entity type.
+        
+        Args:
+            p: Prediction object containing predictions and label_ids
+            
+        Returns:
+            Dict containing evaluation metrics based on data_args flags:
+            - Default: micro-averaged precision, recall, F1, accuracy
+            - return_entity_level_metrics: metrics for each entity type
+            - return_macro_metrics: macro-averaged metrics across entity types
+        """
         predictions, labels = p
         predictions = np.argmax(predictions, axis=2)
 
@@ -555,8 +616,6 @@ def main():
     if training_args.do_predict:
         logger.info("*** Predict ***")
 
-        # metrics = trainer.evaluate(eval_dataset=predict_dataset, metric_key_prefix="test")
-        # metrics["test_samples"] = len(predict_dataset)
         results = trainer.predict(predict_dataset, metric_key_prefix="test")
         predictions = results.predictions
         metrics = results.metrics
@@ -566,15 +625,77 @@ def main():
         trainer.save_metrics("test", metrics)
         trainer.log(metrics)
 
-        import json
-        output_dir = training_args.output_dir
-        word_ids = predict_dataset["word_ids"]
-        json.dump({"predictions": results.predictions.tolist(), "label_ids": results.label_ids.tolist(), "word_ids": word_ids},
-                      open(f"{output_dir}/test_outputs.json", "w"))
+        # ---------------------------------------------------------
+        # Write out predictions to a tab-separated text file
+        # ---------------------------------------------------------
+        # Convert raw logits into integer predictions
+        predictions = np.argmax(predictions, axis=2)
 
-        if os.environ.get('USE_CODALAB', 0):
-            import json
-            json.dump(metrics, open("test_stats.json", "w"))
+        # We already have "word_ids" stored in predict_dataset thanks to `tokenize_and_align_labels`.
+        word_ids_list = predict_dataset["word_ids"]
+
+        # Grab the original token sequences from the *raw* test dataset
+        # (These are the untokenized words, e.g. ["John","is","here",...])
+        texts = raw_datasets["test"][text_column_name]
+
+        output_test_predictions_file = os.path.join(training_args.output_dir, "test_predictions.txt")
+
+        with open(output_test_predictions_file, "w", encoding="utf-8") as writer:
+            # Loop over each example in the test set
+            for i in range(len(predict_dataset)):
+                # For example i, get the word_ids alignment and predicted token-level IDs
+                word_ids = word_ids_list[i]
+                predicted_ids = predictions[i]
+                label_ids = results.label_ids[i]  # real label IDs that correspond to each token (may be -100)
+
+                # The original words from the raw test data (unsubworded)
+                original_words = texts[i]
+
+                # We'll create a "prediction label" for each *word* (not subword).
+                # Start each word's label as "O" (or some dummy), then overwrite with the predicted label
+                new_labels = ["O"] * len(original_words)
+
+                # Reconstruct the label for each *word*, ignoring subword duplicates/special tokens
+                for subword_idx, w_idx in enumerate(word_ids):
+                    if w_idx is None:
+                        continue
+
+                    # If the label is -100, it's a special token or we are ignoring it
+                    if label_ids[subword_idx] == -100:
+                        continue
+
+                    # The predicted label ID
+                    pred_label_id = predicted_ids[subword_idx]
+                    predicted_label = label_list[pred_label_id]
+
+                    # Assign this label to the corresponding word
+                    new_labels[w_idx] = predicted_label
+
+                # Now write out each token and its predicted label
+                for word, pred_label in zip(original_words, new_labels):
+                    writer.write(f"{word}\t{pred_label}\n")
+                writer.write("\n")  # blank line between sentences
+
+    # ---------------------------------------------------------
+    # (Optional) write out raw logits, label_ids, etc. as JSON:
+    # ---------------------------------------------------------
+    import json
+    output_dir = training_args.output_dir
+    json.dump(
+        {
+            "predictions": results.predictions.tolist(),
+            "label_ids": results.label_ids.tolist(),
+            "word_ids": predict_dataset["word_ids"].to_list() if hasattr(predict_dataset["word_ids"], 'to_list') else list(predict_dataset["word_ids"]),
+        },
+        open(f"{output_dir}/test_outputs.json", "w"),
+        ensure_ascii=False,
+        indent=2,
+    )
+
+    # If you are in a CodaLab environment:
+    if os.environ.get("USE_CODALAB", 0):
+        import json
+        json.dump(metrics, open("test_stats.json", "w"))
 
 
     if training_args.push_to_hub:
