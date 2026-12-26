@@ -28,6 +28,11 @@ class StrainInfoCatalogTests(unittest.TestCase):
         )
         self.assertEqual(len(designation_records(strains)), 1)
 
+    def test_missing_taxon_and_country_stay_null(self):
+        strains = parse_page_rows([[2, ["DSM 2"], None, 0, None, 1]])
+        self.assertIsNone(strains[0]["taxon"])
+        self.assertIsNone(strains[0]["country_code"])
+
 
 if __name__ == "__main__":
     unittest.main()

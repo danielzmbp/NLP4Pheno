@@ -12,22 +12,23 @@ wildcard_constraints:
 DATA = config["dataset"]
 path = config["output_path"]
 input_df = f"{path}/preds{DATA}/REL_output/preds_straininfo_grouped.pqt"
+CPU_PARTITION = config.get("slurm_cpu_partition", "cpu,cpu_il")
 
 # Common resource configurations
 COMMON_CPU_RESOURCES = {
-    "slurm_partition": "cpu,cpu_il",
+    "slurm_partition": CPU_PARTITION,
     "runtime": 60,
     "mem_mb": 10000
 }
 
 HEAVY_CPU_RESOURCES = {
-    "slurm_partition": "cpu,cpu_il",
+    "slurm_partition": CPU_PARTITION,
     "runtime": 1500,
     "mem_mb": 100000
 }
 
 XGBOOST_RESOURCES = {
-    "slurm_partition": "cpu,cpu_il",
+    "slurm_partition": CPU_PARTITION,
     "runtime": 900,
     "mem_mb": 50000
 }
@@ -73,6 +74,21 @@ def load_and_process_annotation(args):
     except Exception as e:
         print(f"Error processing {annotation_file}: {e}")
         return None
+
+EMPTY_REL_SCHEMA = {
+    "InterPro_accession": pl.Utf8,
+    "Protein_ID": pl.Utf8,
+    "Length": pl.Int64,
+    "Protein_accession": pl.Utf8,
+    "sa_ner": pl.Utf8,
+    "word_qc_group": pl.Utf8,
+}
+
+
+def write_empty_rel_output(output_file):
+    """Write the declared output so an empty relation does not abort the run."""
+    pl.DataFrame(schema=EMPTY_REL_SCHEMA).write_parquet(output_file)
+
 
 def filter_by_genus_diversity(drel):
     """Filter relationships by genus diversity requirements"""
@@ -158,7 +174,7 @@ rule process_rel:
         )
         
         # Keep only word_qc_groups appearing more than 2 times
-        word_counts = drel.group_by("word_qc_group").agg(pl.count().alias("count"))
+        word_counts = drel.group_by("word_qc_group").agg(pl.len().alias("count"))
         valid_groups = word_counts.filter(pl.col("count") > 2)["word_qc_group"]
         drel = drel.filter(pl.col("word_qc_group").is_in(valid_groups))
 
@@ -177,16 +193,7 @@ rule process_rel:
         # Check if join was successful
         if drel_expanded.is_empty():
             print(f"Warning: No matching assemblies found for {wildcards.rel}")
-            # Create empty output file with proper schema
-            empty_schema = {
-                'InterPro_accession': pl.Utf8,
-                'Protein_ID': pl.Utf8,
-                'Length': pl.Int64,
-                'Protein_accession': pl.Utf8,
-                'sa_ner': pl.Utf8,
-                'word_qc_group': pl.Utf8
-            }
-            pl.DataFrame(schema=empty_schema).write_parquet(output.rel_output)
+            write_empty_rel_output(output.rel_output)
             return
 
         unique_sa_to_load = drel_expanded.select(["strain_id", "assembly"]).unique().rename({"strain_id": "strain"})
@@ -237,10 +244,12 @@ rule process_rel:
             # Check if the combined dataframe is empty
             if df_annotations_combined.empty:
                 print("Warning: Combined annotation dataframe is empty")
+                write_empty_rel_output(output.rel_output)
                 return
         else:
             print("Warning: No annotation data was successfully loaded")
-            return 
+            write_empty_rel_output(output.rel_output)
+            return
 
         # --- 7. Final Merging and Processing ---
         # Convert annotations to Polars for merging
@@ -287,6 +296,7 @@ rule process_rel:
         # Write output with error handling
         if not final_output_columns_pl:
             print(f"Warning: No required columns found. Expected: {output_columns_desired}")
+            write_empty_rel_output(output.rel_output)
             return
         elif final_df_pl.is_empty():
             print(f"Warning: Empty DataFrame after filtering. Writing empty file.")
@@ -307,7 +317,7 @@ rule process_file:
     output:
         pickle_file=f"{path}/xgboost/annotations{DATA}/{{rel}}.pkl",
     resources:
-        slurm_partition="cpu,cpu_il",
+        slurm_partition=CPU_PARTITION,
         runtime=1000,
         mem_mb=140000,
     run:
@@ -394,7 +404,7 @@ rule xgboost_binary_join:
     output:
         path + f"/xgboost/annotations{DATA}/binary/binary.pkl",
     resources:
-        slurm_partition="cpu,cpu_il",
+        slurm_partition=CPU_PARTITION,
         runtime=300,
         tasks=2,
         mem_mb=40000,
@@ -421,7 +431,7 @@ rule evolution_dataset:
         data = DATA
     threads: 16
     resources:
-        slurm_partition = "cpu,cpu_il",
+        slurm_partition = CPU_PARTITION,
         runtime         = 500,
         mem_mb          = 35000
     conda:

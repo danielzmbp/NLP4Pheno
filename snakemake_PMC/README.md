@@ -36,8 +36,10 @@ Edit `config.yaml` before starting a release. The important release fields are:
 - `source.scope_query`: independently benchmarkable scientific scope. The
   workflow records the fully composed query in its search manifest.
 - `source.inventory_version`: `latest` selects the newest report on or before the
-  snapshot and records its resolved version. Pin that resolved version to recreate
-  the identical inventory later.
+  snapshot and records its resolved version. The pinned version is recorded in
+  `inventory_complete.json` together with the per-part checksums, but AWS keeps
+  only about the last month of reports, so an older pin will no longer resolve.
+  Keep a copy of the inventory parts if you need to rebuild the same snapshot later.
 - `processing.chunk_count`: number of stable download/parse jobs.
 - `processing.max_text_chars`: maximum packed context length. A single sentence
   longer than the limit is retained rather than truncated.

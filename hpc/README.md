@@ -1,7 +1,7 @@
 # NBI offline GPU workflow
 
 The NBI compute nodes do not have internet access. The launcher therefore
-submits two dependent Slurm jobs:
+submits three dependent Slurm jobs:
 
 1. `prepare_offline.sbatch` runs on `nbi-download`. It creates one shared Conda
    environment, downloads BioLinkBERT-large, caches the Hugging Face evaluation
@@ -55,7 +55,7 @@ The download-queue preparation job combines it with the pinned compact
 StrainInfo snapshot. GPU and ordinary compute nodes only read the resulting
 local Parquet catalog.
 
-## Submit all four stages
+## Submit all three stages
 
 From the repository root on an NBI login node:
 

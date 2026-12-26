@@ -56,9 +56,9 @@ def parse_page_rows(rows: list[list[Any]]) -> list[dict[str, Any]]:
             {
                 "si_id": int(si_id),
                 "designations": [str(value) for value in designations if str(value)],
-                "taxon": str(taxon) or None,
+                "taxon": str(taxon) if taxon is not None else None,
                 "type_strain": bool(type_strain),
-                "country_code": str(country_code) or None,
+                "country_code": str(country_code) if country_code is not None else None,
                 "status_code": int(status_code),
             }
         )

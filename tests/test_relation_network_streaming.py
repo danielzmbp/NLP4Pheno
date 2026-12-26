@@ -185,6 +185,117 @@ class RelationNetworkStreamingTests(unittest.TestCase):
         self.assertEqual(edge["ontology_status"], "matched")
         self.assertEqual(evidence.get_column("pmcid").to_list(), ["PMC1", "PMC2"])
 
+    def test_evidence_is_not_shared_between_relations_of_the_same_name(self):
+        # Several relation types share a bare name (for example INHIBITS), and
+        # grounding can map two entity types onto the same node, so the typed
+        # endpoints have to take part in the evidence join.
+        predictions = pl.DataFrame(
+            {
+                "text": ["sentence a", "sentence b"],
+                "word_strain_qc": ["strain x", "strain x"],
+                "straininfo_si_id": [10, 10],
+                "word_qc_group": ["mouse", "mus musculus"],
+                "ner": ["ORGANISM", "SPECIES"],
+                "rel": [
+                    "STRAIN-ORGANISM:INHIBITS",
+                    "STRAIN-SPECIES:INHIBITS",
+                ],
+                "ontology_status": ["matched", "matched"],
+                "ontology": ["NCBITAXON", "NCBITAXON"],
+                "ontology_id": ["NCBITaxon:10090", "NCBITaxon:10090"],
+                "ontology_node_id": ["NCBITaxon:10090", "NCBITaxon:10090"],
+                "ontology_node_label": ["Mus musculus", "Mus musculus"],
+                "ontology_match_method": ["direct_exact", "direct_exact"],
+                "ontology_match_confidence": [0.99, 0.99],
+                "ontology_matched_alias": ["mouse", "mus musculus"],
+                "ontology_alias_scope": ["EXACT", "EXACT"],
+                "pmcid": ["PMC1", "PMC2"],
+                "article_version": ["v1", "v1"],
+                "paragraph": [1, 2],
+                "sentence_range": ["0:10", "0:10"],
+                "score_rel": [0.80, 0.80],
+                "ner_score": [0.80, 0.80],
+                "score_strain": [0.99, 0.99],
+            }
+        )
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            predictions_file = root / "predictions.parquet"
+            network_file = root / "network.tsv"
+            strains_file = root / "strains.txt"
+            network_pmc_file = root / "network_pmc.tsv"
+            summary_file = root / "summary.tsv"
+            core_file = root / "core.tsv"
+            predictions.write_parquet(predictions_file)
+
+            create_relation_network(predictions_file, network_file, strains_file)
+            link_network_to_evidence(
+                network_file,
+                predictions_file,
+                network_pmc_file,
+            )
+            summarize_network_evidence(
+                network_pmc_file,
+                summary_file,
+                core_file,
+            )
+            evidence = pl.read_csv(network_pmc_file, separator="\t")
+            summary = pl.read_csv(summary_file, separator="\t").sort("target_ner")
+            core = pl.read_csv(core_file, separator="\t")
+
+        # One evidence row per edge, each with its own article.
+        self.assertEqual(evidence.height, 2)
+        self.assertEqual(
+            sorted(zip(evidence["target_ner"], evidence["pmcid"])),
+            [("ORGANISM", "PMC1"), ("SPECIES", "PMC2")],
+        )
+        self.assertEqual(summary.get_column("pmcid_count").to_list(), [1, 1])
+        self.assertEqual(summary.get_column("evidence_count").to_list(), [1, 1])
+        # Neither edge has two articles behind it, so neither is core support.
+        self.assertEqual(core.height, 0)
+
+    def test_edges_without_evidence_count_zero(self):
+        evidence = pl.DataFrame(
+            {
+                "source": ["SI-ID1"],
+                "target": ["host"],
+                "rel": ["INHABITS"],
+                "source_ner": ["STRAIN"],
+                "target_ner": ["ORGANISM"],
+                "pmcid": [None],
+                "article_version": [None],
+                "paragraph": [None],
+                "sentence_range": [None],
+                "text": [None],
+                "score_rel": [None],
+                "ner_score": [None],
+                "score_strain": [None],
+            },
+            schema_overrides={
+                "pmcid": pl.String,
+                "article_version": pl.String,
+                "paragraph": pl.Int64,
+                "sentence_range": pl.String,
+                "text": pl.String,
+                "score_rel": pl.Float64,
+                "ner_score": pl.Float64,
+                "score_strain": pl.Float64,
+            },
+        )
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            evidence_file = root / "network_pmc.tsv"
+            summary_file = root / "summary.tsv"
+            core_file = root / "core.tsv"
+            evidence.write_csv(evidence_file, separator="\t")
+            summarize_network_evidence(evidence_file, summary_file, core_file)
+            summary = pl.read_csv(summary_file, separator="\t")
+            core = pl.read_csv(core_file, separator="\t")
+
+        self.assertEqual(summary.get_column("evidence_count").to_list(), [0])
+        self.assertEqual(summary.get_column("pmcid_count").to_list(), [0])
+        self.assertEqual(core.height, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

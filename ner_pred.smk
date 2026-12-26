@@ -279,6 +279,8 @@ rule agg_model_results:
                 )
                 PROCESSED_FILES_CACHE[ner_file] = grouped
 
+            # Copy before labelling: the cache is shared with other rules.
+            grouped = grouped.copy()
             grouped["ner"] = os.path.basename(ner_file).split(".")[0]
             dataframes.append(grouped)
 

@@ -2,11 +2,11 @@ name: evolution
 channels:
   - bioconda
   - conda-forge
-  - defaults
 dependencies:
   - mafft
   - fasttree
   - perl
+  - pal2nal
   - hyphy
   - python>=3.8
   - pip

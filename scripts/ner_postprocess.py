@@ -20,7 +20,7 @@ def merge_entities(entity_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
             while (
                 next_index < len(entity_list)
                 and entity_list[next_index].get("entity_group") == "I"
-                and entity_list[next_index]["start"] - current["end"] <= 4
+                and 0 <= entity_list[next_index]["start"] - current["end"] <= 4
             ):
                 scores.append(entity_list[next_index]["score"])
                 current["end"] = entity_list[next_index]["end"]

@@ -111,6 +111,11 @@ def discover_ids(
     accepted_ranges: list[dict[str, Any]] = []
     identifiers: set[int] = set()
     request_count = 0
+    # NCBI silently drops terms it cannot index and reports that in the
+    # response rather than as an error, which would shrink the corpus without
+    # any other signal. Record what NCBI actually ran and fail on a warning.
+    query_translation: str | None = None
+    warnings: list[dict[str, Any]] = []
 
     while pending:
         range_start, range_end = pending.pop()
@@ -127,6 +132,27 @@ def discover_ids(
             timeout=timeout,
         )
         request_count += 1
+        if query_translation is None:
+            query_translation = count_result.get("querytranslation")
+        warning_list = count_result.get("warninglist") or {}
+        reported = {
+            key: value
+            for key, value in warning_list.items()
+            if value and key != "outputmessages"
+        }
+        if reported:
+            print(
+                f"WARNING: NCBI did not run the query as written for "
+                f"{range_start}..{range_end}: {reported}",
+                flush=True,
+            )
+            warnings.append(
+                {
+                    "start": range_start.isoformat(),
+                    "end": range_end.isoformat(),
+                    "warninglist": reported,
+                }
+            )
         count = int(count_result["count"])
         if count == 0:
             accepted_ranges.append(
@@ -174,12 +200,20 @@ def discover_ids(
             }
         )
 
+    if warnings:
+        raise RuntimeError(
+            "NCBI ignored part of the search query, so the corpus would be "
+            f"incomplete: {warnings[:5]}. Translated query: {query_translation!r}"
+        )
+
     accepted_ranges.sort(key=lambda item: (item["start"], item["end"]))
     manifest = {
         "source": "ncbi_esearch",
         "retrieved_at": datetime.now(timezone.utc).isoformat(),
         "database": "pmc",
         "query": base_query,
+        "query_translation": query_translation,
+        "query_warnings": warnings,
         "date_field": "pmcrdat",
         "start_date": start_date.isoformat(),
         "snapshot_date": snapshot_date.isoformat(),

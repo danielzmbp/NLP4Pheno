@@ -27,7 +27,10 @@ To reproduce an analysis, start with the [v2 release notes](https://github.com/d
 - NCBI API key (optional, speeds up genome downloads)
 - [InterProScan](https://interproscan-docs.readthedocs.io/) ≥5.0 (for protein annotation)
   - Download and extract to your system
-  - Set `interproscan_path` in `config.yaml`
+  - Set `interproscan_path` in `config.yaml` (commented example included there)
+- [hyphy-analyses](https://github.com/veg/hyphy-analyses) (for `evolution.smk`)
+  - Clone it and set `hyphy_remove_duplicates` in `config.yaml` to
+    `remove-duplicates/remove-duplicates.bf` inside your checkout
 
 ## Configuration
 
@@ -53,7 +56,10 @@ to a writable directory on your machine and, for corpus prediction, point
 | `core_min_strain_score` | Strain-match threshold for single-article core evidence | `0.95` |
 | `model` | Model size (base/large) | `"large"` |
 | `seed` | Random seed for reproducibility | `2509` |
-| `output_path` | Base output directory (set this for your system) | e.g. `/path/to/results` |
+| `output_path` | Base output directory (set this for your system) | `results` |
+| `interproscan_path` | Path to your `interproscan.sh` (needed by `ip.smk`) | `/path/to/interproscan.sh` |
+| `hyphy_remove_duplicates` | Path to `remove-duplicates.bf` (needed by `evolution.smk`) | `/path/to/remove-duplicates.bf` |
+| `slurm_cpu_partition` | Slurm partition for CPU rules (cluster runs) | `cpu` |
 | `pmc_parquet_file` | PMC corpus data file | `snakemake_PMC/output/data/pmc_filtered.parquet` |
 | `straininfo_designations_file` | Cleaned compact + detailed StrainInfo alias union | `resources/straininfo/designations_union.parquet` |
 
@@ -431,9 +437,9 @@ snakemake --cores 40 --use-conda -s xgboost.smk
 
 **Output:**
 - `xgboost/annotations{dataset}/binary/binary.pkl`: Main results file
-- `xgboost/seqfiles{dataset}/`: Sequences for evolution analysis
-- `xgboost/features{dataset}/`: Feature matrices and importance scores
-- Analysis notebook: `analyze_xgboost_tidy.ipynb`
+- `xgboost/annotations{dataset}/{relation}.parquet`: Per-relation feature tables
+- `xgboost/seqfiles_{dataset}/`: Sequences for evolution analysis
+- Analysis notebook: `notebooks/analyze_xgboost_tidy.ipynb`
 
 ## Output Files Overview
 
@@ -478,13 +484,14 @@ preds{dataset}/               # NER/RE predictions
 
 assemblies_{dataset}/         # Genome data
 ├── {strain}/
-│   ├── genomic.fna          # Genome sequence
-│   └── protein.faa          # Protein sequences
+│   └── {assembly}/
+│       ├── genomic.cds      # Coding sequences
+│       ├── protein.faa      # Protein sequences
+│       └── annotation.parquet
 
 xgboost/                      # ML outputs
 ├── annotations{dataset}/
-├── features{dataset}/
-└── seqfiles{dataset}/
+└── seqfiles_{dataset}/
 ```
 
 
@@ -493,7 +500,7 @@ Analyze selective pressure on important protein domains:
 ```bash
 snakemake --cores 20 --use-conda -s evolution.smk
 ```
-Analysis notebook: `analyze_evolution.ipynb`
+Analysis notebook: `notebooks/analyze_evolution.ipynb`
 
 ## Pipeline Workflow
 

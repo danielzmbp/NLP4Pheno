@@ -723,6 +723,10 @@ def apply_species_qc(
         .alias("species_qc_repaired"),
     )
     has_qc_match = pl.col("species_qc_ontology_id").is_not_null()
+    repaired_without_match = pl.col("species_qc_repaired") & ~has_qc_match
+    repaired_surface = pl.col("species_qc_surface").map_elements(
+        normalize_surface, return_dtype=pl.String
+    )
     annotated = annotated.with_columns(
         pl.when(pl.col("species_qc_repaired"))
         .then(pl.col("species_qc_start"))
@@ -745,8 +749,21 @@ def apply_species_qc(
         pl.when(has_qc_match).then(pl.col("species_qc_ontology_label")).otherwise(pl.col("ontology_label")).alias("ontology_label"),
         pl.when(has_qc_match).then(pl.col("species_qc_ontology_alias")).otherwise(pl.col("ontology_matched_alias")).alias("ontology_matched_alias"),
         pl.when(has_qc_match).then(pl.col("species_qc_ontology_scope")).otherwise(pl.col("ontology_alias_scope")).alias("ontology_alias_scope"),
-        pl.when(has_qc_match).then(pl.col("species_qc_ontology_id")).otherwise(pl.col("ontology_node_id")).alias("ontology_node_id"),
-        pl.when(has_qc_match).then(pl.col("species_qc_ontology_label")).otherwise(pl.col("ontology_node_label")).alias("ontology_node_label"),
+        # A repaired surface that found no ontology match keeps the ungrounded
+        # node id, which grounding had set to the pre-repair surface. Carry the
+        # repaired surface over so the network node matches word_qc_group.
+        pl.when(has_qc_match)
+        .then(pl.col("species_qc_ontology_id"))
+        .when(repaired_without_match)
+        .then(repaired_surface)
+        .otherwise(pl.col("ontology_node_id"))
+        .alias("ontology_node_id"),
+        pl.when(has_qc_match)
+        .then(pl.col("species_qc_ontology_label"))
+        .when(repaired_without_match)
+        .then(repaired_surface)
+        .otherwise(pl.col("ontology_node_label"))
+        .alias("ontology_node_label"),
         pl.when(has_qc_match).then(pl.lit(True)).otherwise(pl.col("ontology_grounded")).alias("ontology_grounded"),
     )
 

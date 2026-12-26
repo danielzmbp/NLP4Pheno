@@ -13,23 +13,29 @@ path = config["output_path"]
 output_path = path + f"/assemblies_{data}/"
 
 # Common resource configurations
-COMMON_RESOURCES = {"slurm_partition": "cpu_il,cpu", "runtime": 300, "mem_mb": 4096}
+CPU_PARTITION = config.get("slurm_cpu_partition", "cpu_il,cpu")
+DOWNLOAD_PARTITION = config.get("slurm_download_partition", CPU_PARTITION)
 
-DOWNLOAD_RESOURCES = {"slurm_partition": "cpu_il,cpu", "runtime": 60, "mem_mb": 2048}
+COMMON_RESOURCES = {"slurm_partition": CPU_PARTITION, "runtime": 300, "mem_mb": 4096}
+
+DOWNLOAD_RESOURCES = {"slurm_partition": DOWNLOAD_PARTITION, "runtime": 60, "mem_mb": 2048}
 
 INTERPROSCAN_RESOURCES = {
-    "slurm_partition": "cpu_il,cpu",
+    "slurm_partition": CPU_PARTITION,
     "runtime": 3600,
     "mem_mb": 32384,
 }
 
-# InterProScan configuration
-INTERPROSCAN_PATH = (
-    config.get(
-        "interproscan_path",
-        "/home/tu/tu_tu/tu_kmpaj01/ip/interproscan-5.75-106.0/interproscan.sh",
+# InterProScan configuration. Set interproscan_path in config.yaml (or with
+# --config interproscan_path=...) to point at your own interproscan.sh.
+INTERPROSCAN_PATH = config.get("interproscan_path")
+if not INTERPROSCAN_PATH:
+    raise WorkflowError(
+        "interproscan_path is not set. Add it to config.yaml, for example "
+        "interproscan_path: /path/to/interproscan-5.75-106.0/interproscan.sh"
     )
-)
+if not os.path.exists(INTERPROSCAN_PATH):
+    raise WorkflowError(f"InterProScan was not found at {INTERPROSCAN_PATH}")
 NCBI_API_KEY_FILE = config.get("ncbi_api_key_file", ".ncbi_api_key")
 INTERPROSCAN_APPS = "Pfam"  # Can be expanded: SFLD,Hamap,PRINTS,ProSiteProfiles,SUPERFAMILY,SMART,CDD,PIRSR,ProSitePatterns,Pfam,PIRSF,NCBIfam
 
@@ -160,6 +166,9 @@ rule unzip:
         success_marker=output_path + "{strain}/{assembly}.download_success",
     params:
         zip_file=output_path + "{strain}/{assembly}.zip",
+        # Written by this rule when the archive turns out to be unusable. It is
+        # not the download marker, which belongs to rule download.
+        failed_marker=output_path + "{strain}/{assembly}.unzip_failed",
     output:
         protein=output_path + "{strain}/{assembly}/protein.faa",
         genomic_cds=output_path + "{strain}/{assembly}/genomic.cds",
@@ -168,6 +177,8 @@ rule unzip:
     shell:
         """
         set +e  # Disable strict error mode for this rule
+
+        rm -f {params.failed_marker}
 
         # Check if download was successful
         if [ ! -f {input.success_marker} ] || grep -q "DOWNLOAD_FAILED" {input.success_marker}; then
@@ -195,9 +206,9 @@ rule unzip:
         # Check if extraction created the expected directory structure
         if [ ! -d "{output_path}{wildcards.strain}/{wildcards.assembly}/ncbi_dataset/data" ]; then
             echo "Warning: Extraction failed for {wildcards.assembly} - corrupt zip file"
-            # Mark download as failed and remove corrupt zip
+            # Mark this assembly as unusable and remove the corrupt zip
             rm -f {params.zip_file}
-            echo "DOWNLOAD_FAILED" > {input.success_marker}
+            echo "UNZIP_FAILED" > {params.failed_marker}
             touch {output.protein} {output.genomic_cds}
             exit 0
         fi
@@ -296,7 +307,10 @@ rule record_downloads:
 
         for strain, assembly in load_assembly_manifest(input.manifest):
             success_file = f"{output_path}{strain}/{assembly}.download_success"
-            if os.path.exists(success_file):
+            failed_file = f"{output_path}{strain}/{assembly}.unzip_failed"
+            if os.path.exists(failed_file):
+                failed_assemblies.append(f"{strain}/{assembly}")
+            elif os.path.exists(success_file):
                 with open(success_file, "r") as f:
                     content = f.read().strip()
                     if content != "DOWNLOAD_FAILED":

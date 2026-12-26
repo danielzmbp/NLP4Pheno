@@ -31,7 +31,13 @@ def summarize_network_evidence(
     min_entity_score: float = 0.90,
     min_strain_score: float = 0.95,
 ) -> None:
-    source = pl.scan_csv(evidence_file, separator="\t")
+    # The score columns can be empty for the first rows of the file, which would
+    # make them come back as strings and break the threshold comparisons below.
+    source = pl.scan_csv(
+        evidence_file,
+        separator="\t",
+        schema_overrides={name: pl.Float64 for name in SCORE_COLUMNS},
+    )
     columns = source.collect_schema().names()
     missing = set(BASE_EDGE_COLUMNS + PROVENANCE_COLUMNS + SCORE_COLUMNS) - set(columns)
     if missing:
@@ -47,7 +53,10 @@ def summarize_network_evidence(
     summary = (
         source.group_by(*edge_columns)
         .agg(
-            pl.struct(PROVENANCE_COLUMNS).n_unique().alias("evidence_count"),
+            pl.struct(PROVENANCE_COLUMNS)
+            .filter(pl.col("pmcid").is_not_null())
+            .n_unique()
+            .alias("evidence_count"),
             pl.col("pmcid").drop_nulls().n_unique().alias("pmcid_count"),
             high_confidence.cast(pl.UInt32)
             .sum()
