@@ -4,6 +4,10 @@ source:
   start_date: "1900-01-01"
   query: "bounded known-positive and recent-background PMC benchmark"
   pmcid_list: benchmark_data/smoke_pmcids.txt
+  # PMC keeps only about the last month of inventory reports, so this pinned
+  # pair stops working once it ages out. Set snapshot_date to the day you run
+  # the benchmark and inventory_version to "latest" (or a version still listed
+  # under inventory_prefix).
   inventory_version: "2026-07-20T01-00Z"
   bucket_url: https://pmc-oa-opendata.s3.amazonaws.com
   inventory_prefix: inventory-reports/pmc-oa-opendata/metadata/

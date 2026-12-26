@@ -610,7 +610,8 @@ def main():
 
         if os.environ.get('USE_CODALAB', 0):
             import json
-            json.dump(metrics, open("dev_stats.json", "w"))
+            output_path = os.path.join(training_args.output_dir, "dev_stats.json")
+            json.dump(metrics, open(output_path, "w"))
 
     # Predict
     if training_args.do_predict:
@@ -695,7 +696,8 @@ def main():
     # If you are in a CodaLab environment:
     if os.environ.get("USE_CODALAB", 0):
         import json
-        json.dump(metrics, open("test_stats.json", "w"))
+        output_path = os.path.join(training_args.output_dir, "test_stats.json")
+        json.dump(metrics, open(output_path, "w"))
 
 
     if training_args.push_to_hub:

@@ -5,26 +5,33 @@ configfile: "config.yaml"
 
 data = config["dataset"]
 path = f"{config['output_path'].rstrip('/')}/xgboost/seqfiles_{data}"
-hyphy_remove_duplicates = config.get(
-    "hyphy_remove_duplicates",
-    "/home/tu/tu_tu/tu_kmpaj01/hyphy-analyses/remove-duplicates/remove-duplicates.bf",
-)
+CPU_PARTITION = config.get("slurm_cpu_partition", "cpu,cpu_il")
+# Path to remove-duplicates.bf from https://github.com/veg/hyphy-analyses.
+# Set hyphy_remove_duplicates in config.yaml to point at your own checkout.
+hyphy_remove_duplicates = config.get("hyphy_remove_duplicates")
+if not hyphy_remove_duplicates:
+    raise WorkflowError(
+        "hyphy_remove_duplicates is not set. Add it to config.yaml, for example "
+        "hyphy_remove_duplicates: /path/to/hyphy-analyses/remove-duplicates/remove-duplicates.bf"
+    )
 (R,) = glob_wildcards(path + "/{rel}/seq.faa")
 
 # Common resource configurations
 COMMON_RESOURCES = {
-    "slurm_partition": "cpu,cpu_il",
+    "slurm_partition": CPU_PARTITION,
     "runtime": 2000,
     "mem_mb": 8192
 }
 
 HEAVY_RESOURCES = {
-    "slurm_partition": "cpu,cpu_il",
+    "slurm_partition": CPU_PARTITION,
     "runtime": 4320,
     "mem_mb": 32768
 }
 
-localrules: deduplicate, align, codonaln, remove_dups, final, filter_matching, sample_sequences, summary_stats
+# align, codonaln and remove_dups run mafft, pal2nal and hyphy, so they must be
+# submitted as jobs rather than run on the login node.
+localrules: deduplicate, final, filter_matching, sample_sequences, summary_stats
 
 
 rule final:
@@ -276,7 +283,7 @@ rule align:
     conda:
         "envs/evolution.yml"
     resources:
-        slurm_partition="cpu,cpu_il",
+        slurm_partition=CPU_PARTITION,
         runtime=600,
         mem_mb=2048
     shell:
@@ -309,7 +316,7 @@ rule fasttree:
     conda:
         "envs/evolution.yml"
     resources:
-        slurm_partition="cpu,cpu_il",
+        slurm_partition=CPU_PARTITION,
         runtime=1200,
         mem_mb=8192
     shell:
@@ -339,7 +346,7 @@ rule codonaln:
     conda:
         "envs/evolution.yml"
     resources:
-        slurm_partition="cpu,cpu_il",
+        slurm_partition=CPU_PARTITION,
         runtime=600,
         mem_mb=2048
     shell:
@@ -352,7 +359,7 @@ rule codonaln:
             echo "# Insufficient sequences for codon alignment" > "{output.alignment}"
         elif grep -q ">" "{input.pro_align}" 2>/dev/null && grep -q ">" "{input.nucl_seq}" 2>/dev/null; then
             set -e  # Re-enable exit on error
-            pal4nal.pl "{input.pro_align}" "{input.nucl_seq}" -output fasta -nomismatch -o "{output.alignment}" || {{
+            pal2nal.pl "{input.pro_align}" "{input.nucl_seq}" -output fasta -nomismatch > "{output.alignment}" || {{
                 echo "pal2nal failed for {wildcards.rel}, creating placeholder"
                 echo "# pal2nal failed due to sequence mismatches" > "{output.alignment}"
             }}
@@ -372,7 +379,7 @@ rule remove_dups:
     conda:
         "envs/evolution.yml"
     resources:
-        slurm_partition="cpu,cpu_il",
+        slurm_partition=CPU_PARTITION,
         runtime=1200,
         mem_mb=8192
     shell:
@@ -424,7 +431,7 @@ rule busted:
     conda:
         "envs/evolution.yml"
     resources:
-        slurm_partition="cpu,cpu_il",
+        slurm_partition=CPU_PARTITION,
         runtime=4320,
         mem_mb=32 * 1024,
     shell:
@@ -477,6 +484,35 @@ rule summary_stats:
         }
 
         total_relationships = len(R)
+
+        if total_relationships == 0:
+            # Nothing to summarise: write both outputs so the run ends with a
+            # readable message instead of a ZeroDivisionError.
+            message = (
+                "No relationship directories were found under "
+                f"{path}. Run the xgboost workflow first so that "
+                "seqfiles_<dataset>/<relationship>/seq.faa exists."
+            )
+            print(message)
+            with open(output.summary, "w") as f:
+                f.write("EVOLUTION PIPELINE SUMMARY STATISTICS\n")
+                f.write("=" * 50 + "\n\n")
+                f.write(message + "\n")
+            import csv
+
+            with open(output.csv, "w", newline="") as f:
+                writer = csv.DictWriter(
+                    f,
+                    fieldnames=[
+                        "relationship",
+                        "sequence_count",
+                        "sequence_status",
+                        "analysis_status",
+                        "error_message",
+                    ],
+                )
+                writer.writeheader()
+            return
 
         # Process each relationship
         for rel in R:

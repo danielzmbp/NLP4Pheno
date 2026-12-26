@@ -76,11 +76,25 @@ def link_network_to_evidence(
             .otherwise(pl.col("strain_id"))
             .alias("target"),
             pl.col("rel").str.split(":").list.get(1).alias("rel_name"),
+            pl.col("rel")
+            .str.split(":")
+            .list.get(0)
+            .str.split("-")
+            .list.get(0)
+            .alias("source_ner"),
+            pl.col("rel")
+            .str.split(":")
+            .list.get(0)
+            .str.split("-")
+            .list.get(1)
+            .alias("target_ner"),
         )
         .select(
             "source",
             "target",
             "rel_name",
+            "source_ner",
+            "target_ner",
             "pmcid",
             "article_version",
             "paragraph",
@@ -92,6 +106,8 @@ def link_network_to_evidence(
             "source",
             "target",
             "rel_name",
+            "source_ner",
+            "target_ner",
             "pmcid",
             "article_version",
             "paragraph",
@@ -106,8 +122,8 @@ def link_network_to_evidence(
     )
     linked = pl.scan_csv(network_file, separator="\t").join(
         evidence,
-        left_on=["source", "target", "rel"],
-        right_on=["source", "target", "rel_name"],
+        left_on=["source", "target", "rel", "source_ner", "target_ner"],
+        right_on=["source", "target", "rel_name", "source_ner", "target_ner"],
         how="left",
         maintain_order="left",
     )

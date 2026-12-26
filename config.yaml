@@ -50,7 +50,9 @@ rel_test: 0.3
 dataset: 2509
 model: "large"
 seed: 2509
-output_path: /pfs/work9/workspace/scratch/tu_kmpaj01-link
+# Base directory for all workflow outputs. Set this to a writable path on your
+# system, or override it on the command line with --config output_path=...
+output_path: results
 pmc_parquet_file: snakemake_PMC/output/data/pmc_filtered.parquet
 straininfo_version: "2025.10"
 straininfo_strains_file: resources/straininfo/strains.parquet
@@ -59,3 +61,9 @@ straininfo_assembly_workers: 8
 straininfo_max_failure_fraction: 0.01
 ontology_aliases_file: resources/ontologies/runtime/aliases.parquet
 ontology_manifest_file: resources/ontologies/runtime/manifest.json
+# Genome annotation and evolution workflows (ip.smk, evolution.smk). Both paths
+# point at software you install yourself; the workflows stop with a clear
+# message if they are not set.
+# interproscan_path: /path/to/interproscan-5.75-106.0/interproscan.sh
+# hyphy_remove_duplicates: /path/to/hyphy-analyses/remove-duplicates/remove-duplicates.bf
+# ncbi_api_key_file: .ncbi_api_key

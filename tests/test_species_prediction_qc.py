@@ -334,6 +334,16 @@ class SpeciesPredictionQCTests(unittest.TestCase):
         )
         self.assertEqual(nested["ontology_id"], "NCBITaxon:90371")
 
+        # A repaired surface that stays ungrounded must still carry the repaired
+        # surface as its network node, not the fragment it was repaired from.
+        ungrounded_repair = accepted.filter(pl.col("row_id") == 9).row(0, named=True)
+        self.assertEqual(
+            ungrounded_repair["species_qc_status"], "repaired_ambiguous_surface"
+        )
+        self.assertEqual(ungrounded_repair["word_qc_group"], "a. testii")
+        self.assertEqual(ungrounded_repair["ontology_node_id"], "a. testii")
+        self.assertEqual(ungrounded_repair["ontology_node_label"], "a. testii")
+
         statuses = dict(
             audit.select("species_qc_original_surface", "species_qc_status").rows()
         )
